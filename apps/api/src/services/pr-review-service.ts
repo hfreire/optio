@@ -934,6 +934,16 @@ export async function submitReview(
   }
 }
 
+/** A body for a draft with no summary; it must never name the tool that wrote the review. */
+function fallbackReviewBody(
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+  hasComments: boolean,
+): string {
+  if (event === "APPROVE") return "Looks good to me.";
+  if (hasComments) return "";
+  return event === "REQUEST_CHANGES" ? "Requesting changes." : "No further comments.";
+}
+
 async function postReview(
   review: PrReview,
   userId: string | undefined,
@@ -975,7 +985,7 @@ async function postReview(
   if (!threadsOnly) {
     const result = await platform.submitReview(ri, review.prNumber, {
       event,
-      body: summary || "Review by Optio",
+      body: summary || fallbackReviewBody(event, comments.length > 0),
       commitId: review.headSha,
       comments: comments.length > 0 ? comments : undefined,
     });
