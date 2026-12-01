@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { generateKeyPairSync, createVerify } from "node:crypto";
 
-vi.mock("../logger.js", () => ({
-  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+const mockLogger = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
 }));
+vi.mock("../logger.js", () => ({ logger: mockLogger }));
+
+class MockSecretNotFoundError extends Error {}
 
 // Generate a test RSA key pair
 const { publicKey, privateKey } = generateKeyPairSync("rsa", {
@@ -290,6 +296,7 @@ describe("github-token-service", () => {
       retrieveSecretWithFallback: (...args: unknown[]) => mockRetrieveSecretWithFallback(...args),
       storeSecret: (...args: unknown[]) => mockStoreSecret(...args),
       deleteSecret: (...args: unknown[]) => mockDeleteSecret(...args),
+      SecretNotFoundError: MockSecretNotFoundError,
     }));
 
     vi.doMock("./github-app-service.js", () => ({
@@ -450,6 +457,27 @@ describe("github-token-service", () => {
       { name: "GITHUB_USER_REFRESH_TOKEN", version: "iv-used" },
     );
     expect(mockDeleteSecret).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the PAT without a warning when the user never stored a token", async () => {
+    mockRetrieveSecret.mockRejectedValue(new MockSecretNotFoundError("Secret not found"));
+    mockRetrieveSecretWithFallback.mockResolvedValue("ghp_pat_token");
+
+    expect(await getGitHubToken({ userId: "user-10" })).toBe("ghp_pat_token");
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it("warns when the stored user token cannot be read", async () => {
+    mockRetrieveSecret.mockRejectedValue(
+      new Error("Unsupported state or unable to authenticate data"),
+    );
+    mockRetrieveSecretWithFallback.mockResolvedValue("ghp_pat_token");
+
+    expect(await getGitHubToken({ userId: "user-11" })).toBe("ghp_pat_token");
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-11" }),
+      "No usable user token, falling back to PAT",
+    );
   });
 
   it("falls back to PAT when no user tokens exist", async () => {
