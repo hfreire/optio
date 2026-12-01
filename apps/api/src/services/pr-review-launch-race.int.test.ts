@@ -2,13 +2,32 @@
  * The reconciler and the PR sweep can both react to one push. A reconciler
  * launch decided on a review that changed since must not start a second run.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { prReviewRuns, prReviews } from "../db/schema.js";
-import { buildWorldSnapshot } from "./reconcile-snapshot.js";
-import { executeAction } from "./reconcile-executor.js";
-import { insertRepo } from "../test-utils/integration/fixtures.js";
+
+vi.mock("./git-token-service.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./git-token-service.js")>()),
+  getGitPlatformForRepo: vi.fn(async () => ({
+    platform: { type: "github", listReviewThreads: vi.fn(async () => []) },
+    ri: { platform: "github", host: "github.com", owner: "o", repo: "r", apiBaseUrl: "x" },
+  })),
+}));
+
+const { buildWorldSnapshot } = await import("./reconcile-snapshot.js");
+const { executeAction } = await import("./reconcile-executor.js");
+const { enqueueReviewRun } = await import("./pr-review-service.js");
+const { insertRepo } = await import("../test-utils/integration/fixtures.js");
+
+const prContext = {
+  headSha: "new",
+  prTitle: "t",
+  prBody: "",
+  existingReviews: "",
+  prComments: "",
+  inlineComments: "",
+};
 
 describe("reconciler review launch racing a relaunch", () => {
   it("does not launch from a snapshot of a review that changed since", async () => {
@@ -49,5 +68,35 @@ describe("reconciler review launch racing a relaunch", () => {
     expect(
       await db.select().from(prReviewRuns).where(eq(prReviewRuns.prReviewId, review.id)),
     ).toHaveLength(0);
+  });
+});
+
+describe("two launchers enqueueing a run for one review at once", () => {
+  it("starts one run and hands the other launcher the same run", async () => {
+    const repoUrl = "https://github.com/o/launch-race-2";
+    await insertRepo({ repoUrl });
+    const [review] = await db
+      .insert(prReviews)
+      .values({
+        prUrl: `${repoUrl}/pull/2`,
+        prNumber: 2,
+        repoOwner: "o",
+        repoName: "launch-race-2",
+        repoUrl,
+        headSha: "new",
+        state: "queued",
+        origin: "auto",
+      })
+      .returning();
+
+    const [a, b] = await Promise.all([
+      enqueueReviewRun(review.id, "initial", { prContext }),
+      enqueueReviewRun(review.id, "rereview", { prContext }),
+    ]);
+
+    expect(a.id).toBe(b.id);
+    expect(
+      await db.select().from(prReviewRuns).where(eq(prReviewRuns.prReviewId, review.id)),
+    ).toHaveLength(1);
   });
 });
