@@ -36,6 +36,12 @@ import { AgentIcon } from "@/components/brand-icon";
 import { SectionCard } from "@/components/ui/section-card";
 import { ConnectedByDefault } from "@/components/connections/connected-by-default";
 import { Segmented } from "@/components/ui/segmented";
+import {
+  isHttpUrl,
+  mcpServerDetail,
+  parseKeyValueLines,
+  type McpTransport,
+} from "@/lib/mcp-server";
 import { Disclosure } from "@/components/ui/disclosure";
 import { AgentChoice, ReviewAgentChoice } from "@/components/agent-choice";
 import {
@@ -140,6 +146,9 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
   const [mcpServers, setMcpServers] = useState<any[]>([]);
   const [showAddMcp, setShowAddMcp] = useState(false);
   const [newMcpName, setNewMcpName] = useState("");
+  const [newMcpTransport, setNewMcpTransport] = useState<McpTransport>("stdio");
+  const [newMcpUrl, setNewMcpUrl] = useState("");
+  const [newMcpHeaders, setNewMcpHeaders] = useState("");
   const [newMcpCommand, setNewMcpCommand] = useState("");
   const [newMcpArgs, setNewMcpArgs] = useState("");
   const [newMcpEnv, setNewMcpEnv] = useState("");
@@ -1188,7 +1197,7 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
                         )}
                       </div>
                       <p className="text-xs text-text-muted mt-0.5 font-mono truncate">
-                        {server.command} {(server.args ?? []).join(" ")}
+                        {mcpServerDetail(server)}
                       </p>
                     </div>
                     <Button
@@ -1233,48 +1242,90 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
                     />
                   </div>
                   <div>
-                    <label className="block text-xs text-text-muted mb-1">Command</label>
-                    <input
-                      value={newMcpCommand}
-                      onChange={(e) => setNewMcpCommand(e.target.value)}
-                      placeholder="npx"
-                      className={inputClass()}
+                    <span className="block text-xs text-text-muted mb-1">Type</span>
+                    <Segmented
+                      aria-label="Type"
+                      value={newMcpTransport}
+                      onChange={setNewMcpTransport}
+                      options={[
+                        { value: "stdio", label: "Command" },
+                        { value: "http", label: "HTTP" },
+                      ]}
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">Args (one per line)</label>
-                  <textarea
-                    value={newMcpArgs}
-                    onChange={(e) => setNewMcpArgs(e.target.value)}
-                    rows={2}
-                    placeholder={"-y\n@modelcontextprotocol/server-postgres\n${{POSTGRES_URL}}"}
-                    className={inputClass({ className: "text-xs font-mono resize-y" })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">
-                    Env vars (KEY=VALUE, one per line)
-                  </label>
-                  <textarea
-                    value={newMcpEnv}
-                    onChange={(e) => setNewMcpEnv(e.target.value)}
-                    rows={2}
-                    placeholder={"POSTGRES_URL=${{POSTGRES_URL}}"}
-                    className={inputClass({ className: "text-xs font-mono resize-y" })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-text-muted mb-1">
-                    Install command (optional)
-                  </label>
-                  <input
-                    value={newMcpInstallCmd}
-                    onChange={(e) => setNewMcpInstallCmd(e.target.value)}
-                    placeholder="npm install -g @modelcontextprotocol/server-postgres"
-                    className={inputClass()}
-                  />
-                </div>
+                {newMcpTransport === "http" ? (
+                  <>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">URL</label>
+                      <input
+                        value={newMcpUrl}
+                        onChange={(e) => setNewMcpUrl(e.target.value)}
+                        placeholder="https://mcp.example.com/mcp"
+                        className={inputClass()}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">
+                        Headers (NAME=VALUE, one per line)
+                      </label>
+                      <textarea
+                        value={newMcpHeaders}
+                        onChange={(e) => setNewMcpHeaders(e.target.value)}
+                        rows={2}
+                        placeholder={"Authorization=Bearer ${{MCP_TOKEN}}"}
+                        className={inputClass({ className: "text-xs font-mono resize-y" })}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">Command</label>
+                      <input
+                        value={newMcpCommand}
+                        onChange={(e) => setNewMcpCommand(e.target.value)}
+                        placeholder="npx"
+                        className={inputClass()}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">
+                        Args (one per line)
+                      </label>
+                      <textarea
+                        value={newMcpArgs}
+                        onChange={(e) => setNewMcpArgs(e.target.value)}
+                        rows={2}
+                        placeholder={"-y\n@modelcontextprotocol/server-postgres\n${{POSTGRES_URL}}"}
+                        className={inputClass({ className: "text-xs font-mono resize-y" })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">
+                        Env vars (KEY=VALUE, one per line)
+                      </label>
+                      <textarea
+                        value={newMcpEnv}
+                        onChange={(e) => setNewMcpEnv(e.target.value)}
+                        rows={2}
+                        placeholder={"POSTGRES_URL=${{POSTGRES_URL}}"}
+                        className={inputClass({ className: "text-xs font-mono resize-y" })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-text-muted mb-1">
+                        Install command (optional)
+                      </label>
+                      <input
+                        value={newMcpInstallCmd}
+                        onChange={(e) => setNewMcpInstallCmd(e.target.value)}
+                        placeholder="npm install -g @modelcontextprotocol/server-postgres"
+                        className={inputClass()}
+                      />
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="ghost"
@@ -1282,6 +1333,9 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
                     onClick={() => {
                       setShowAddMcp(false);
                       setNewMcpName("");
+                      setNewMcpTransport("stdio");
+                      setNewMcpUrl("");
+                      setNewMcpHeaders("");
                       setNewMcpCommand("");
                       setNewMcpArgs("");
                       setNewMcpEnv("");
@@ -1293,8 +1347,17 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
                   <Button
                     size="sm"
                     onClick={async () => {
-                      if (!newMcpName || !newMcpCommand) {
-                        toast.error("Name and command are required");
+                      const http = newMcpTransport === "http";
+                      if (
+                        http
+                          ? !newMcpName || !isHttpUrl(newMcpUrl.trim())
+                          : !newMcpName || !newMcpCommand
+                      ) {
+                        toast.error(
+                          http
+                            ? "Name and an http(s) URL are required"
+                            : "Name and command are required",
+                        );
                         return;
                       }
                       const args = newMcpArgs
@@ -1306,16 +1369,29 @@ export default function RepoDetailPage({ params }: { params: Promise<{ id: strin
                         const idx = line.indexOf("=");
                         if (idx > 0) env[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
                       }
-                      const res = await api.createRepoMcpServer(id, {
-                        name: newMcpName,
-                        command: newMcpCommand,
-                        args: args.length > 0 ? args : undefined,
-                        env: Object.keys(env).length > 0 ? env : undefined,
-                        installCommand: newMcpInstallCmd || undefined,
-                      });
+                      const headers = parseKeyValueLines(newMcpHeaders);
+                      const res = await api.createRepoMcpServer(
+                        id,
+                        http
+                          ? {
+                              name: newMcpName,
+                              url: newMcpUrl.trim(),
+                              headers: Object.keys(headers).length > 0 ? headers : undefined,
+                            }
+                          : {
+                              name: newMcpName,
+                              command: newMcpCommand,
+                              args: args.length > 0 ? args : undefined,
+                              env: Object.keys(env).length > 0 ? env : undefined,
+                              installCommand: newMcpInstallCmd || undefined,
+                            },
+                      );
                       setMcpServers((prev) => [...prev, res.server]);
                       setShowAddMcp(false);
                       setNewMcpName("");
+                      setNewMcpTransport("stdio");
+                      setNewMcpUrl("");
+                      setNewMcpHeaders("");
                       setNewMcpCommand("");
                       setNewMcpArgs("");
                       setNewMcpEnv("");
