@@ -116,12 +116,13 @@ vi.mock("./container-service.js", () => ({
   }),
 }));
 
-vi.mock("node:child_process", () => ({
-  execFile: vi.fn(
-    (_cmd: string, _args: string[], cb: (err: null, stdout: string, stderr: string) => void) =>
-      cb(null, "", ""),
-  ),
+const k8sObjects = vi.hoisted(() => ({
+  createIfMissing: vi.fn(async () => true),
+  createOrPatch: vi.fn(async () => undefined),
+  deleteIfExists: vi.fn(async () => undefined),
+  listPvcNames: vi.fn(async () => [] as string[]),
 }));
+vi.mock("./k8s-objects.js", () => k8sObjects);
 
 vi.mock("drizzle-orm", () => ({
   eq: vi.fn(),
@@ -142,6 +143,8 @@ vi.mock("../logger.js", () => ({
 const workloadManager = vi.hoisted(() => ({
   ensureStatefulSet: vi.fn(),
   waitForPodRunning: vi.fn(),
+  deleteStatefulSet: vi.fn(),
+  scale: vi.fn(),
 }));
 vi.mock("./k8s-workload-service.js", () => ({
   isStatefulSetEnabled: vi.fn(() => false),
@@ -161,6 +164,7 @@ import {
   listRepoPods,
   reconcileActiveTaskCounts,
   deleteNetworkPolicy,
+  deleteEnvoyConfigMap,
   killOrphanedAgentInPod,
   startTaskInRepoPod,
   type RepoPod,
@@ -595,65 +599,138 @@ describe("reconcileActiveTaskCounts", () => {
   });
 });
 
-// ── deleteNetworkPolicy ────────────────────────────────────────────
+// ── NetworkPolicy and Envoy ConfigMap cleanup ──────────────────────
+
+const named = (kind: string, name: string) =>
+  expect.objectContaining({ kind, metadata: expect.objectContaining({ name }) });
 
 describe("deleteNetworkPolicy", () => {
-  let mockExecFile: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown>>>;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    mockExecFile = vi.fn().mockResolvedValue({ stdout: "", stderr: "" });
-    vi.doMock("node:child_process", () => ({
-      execFile: (cmd: string, args: string[], cb: any) => {
-        mockExecFile(cmd, args)
-          .then((res: any) => cb(null, res.stdout, res.stderr))
-          .catch((err: any) => cb(err));
-      },
-    }));
-    vi.doMock("node:util", () => ({
-      promisify:
-        (fn: any) =>
-        (...args: any[]) =>
-          new Promise((resolve, reject) => {
-            fn(...args, (err: any, ...results: any[]) => {
-              if (err) reject(err);
-              else resolve(results.length <= 1 ? results[0] : results);
-            });
-          }),
-    }));
   });
 
-  it("calls kubectl delete with the correct policy name", async () => {
+  it("deletes the pod's egress policy", async () => {
     await deleteNetworkPolicy("optio-repo-myorg-myrepo-abc1");
-
-    // The function uses dynamic import, so we can't easily assert the mock.
-    // Instead, verify it doesn't throw (the catch inside handles errors gracefully).
-    expect(true).toBe(true);
+    expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
+      named("NetworkPolicy", "optio-egress-optio-repo-myorg-myrepo-abc1"),
+    );
   });
 
   it("does not throw when deletion fails", async () => {
-    // deleteNetworkPolicy has a try/catch that swallows errors
+    k8sObjects.deleteIfExists.mockRejectedValueOnce(new Error("forbidden"));
     await expect(deleteNetworkPolicy("nonexistent-pod")).resolves.toBeUndefined();
   });
 
   it("fails provisioning before launching a pod when its requested policy cannot be installed", async () => {
     provisionNewPod();
-    mockExecFile.mockImplementation(async (cmd) => {
-      if (cmd === "bash") throw new Error("NetworkPolicy forbidden");
-      return { stdout: "", stderr: "" };
-    });
-    try {
-      await expect(
-        getOrCreateRepoPod(REPO_URL, "main", {}, undefined, {
-          networkPolicy: "restricted",
+    k8sObjects.createOrPatch.mockRejectedValueOnce(new Error("NetworkPolicy forbidden"));
+    await expect(
+      getOrCreateRepoPod(REPO_URL, "main", {}, undefined, {
+        networkPolicy: "restricted",
+      }),
+    ).rejects.toThrow("NetworkPolicy forbidden");
+    expect(mockRuntimeCreate).not.toHaveBeenCalled();
+    expect(podPool.markPodReady).not.toHaveBeenCalled();
+    expect(podPool.markPodError).toHaveBeenCalled();
+  });
+});
+
+describe("repo pod cluster objects", () => {
+  const origRuntime = process.env.OPTIO_RUNTIME;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (db as any).where.mockReset().mockReturnThis();
+    process.env.OPTIO_RUNTIME = "kubernetes";
+    mockRuntimeCreate.mockResolvedValue({ id: "k8s-id", name: "optio-repo-abc" });
+  });
+  afterEach(() => {
+    if (origRuntime === undefined) delete process.env.OPTIO_RUNTIME;
+    else process.env.OPTIO_RUNTIME = origRuntime;
+  });
+
+  const homeVolume = () =>
+    (mockRuntimeCreate.mock.calls[0][0].volumes ?? []).find(
+      (v: { mountPath: string }) => v.mountPath === "/home/agent",
+    );
+
+  it("mounts the home PVC it ensured", async () => {
+    provisionNewPod();
+    await getOrCreateRepoPod(REPO_URL, "main", {});
+
+    expect(k8sObjects.createIfMissing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "PersistentVolumeClaim",
+        metadata: expect.objectContaining({
+          labels: { "managed-by": "optio", "optio.type": "home-pvc" },
         }),
-      ).rejects.toThrow("NetworkPolicy forbidden");
-      expect(mockRuntimeCreate).not.toHaveBeenCalled();
-      expect(podPool.markPodReady).not.toHaveBeenCalled();
-      expect(podPool.markPodError).toHaveBeenCalled();
-    } finally {
-      mockExecFile.mockResolvedValue({ stdout: "", stderr: "" });
-    }
+      }),
+    );
+    const pvcName = (k8sObjects.createIfMissing.mock.calls[0] as any)[0].metadata.name;
+    expect(homeVolume()).toMatchObject({ persistentVolumeClaim: pvcName });
+  });
+
+  it("mounts an existing home PVC", async () => {
+    provisionNewPod();
+    k8sObjects.createIfMissing.mockResolvedValueOnce(false);
+    await getOrCreateRepoPod(REPO_URL, "main", {});
+    expect(homeVolume()).toBeDefined();
+  });
+
+  it("falls back to ephemeral home when the PVC cannot be ensured", async () => {
+    provisionNewPod();
+    k8sObjects.createIfMissing.mockRejectedValueOnce(new Error("forbidden"));
+    await getOrCreateRepoPod(REPO_URL, "main", {});
+    expect(mockRuntimeCreate).toHaveBeenCalled();
+    expect(homeVolume()).toBeUndefined();
+  });
+
+  it("installs the restricted egress policy for the new pod", async () => {
+    provisionNewPod();
+    await getOrCreateRepoPod(REPO_URL, "main", {}, undefined, { networkPolicy: "restricted" });
+    expect(k8sObjects.createOrPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "NetworkPolicy",
+        metadata: expect.objectContaining({ name: expect.stringMatching(/^optio-egress-/) }),
+      }),
+    );
+  });
+});
+
+describe("deleteEnvoyConfigMap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("deletes the pod's Envoy config", async () => {
+    await deleteEnvoyConfigMap("optio-repo-abc1");
+    expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
+      named("ConfigMap", "envoy-config-optio-repo-abc1"),
+    );
+  });
+
+  it("deletes a StatefulSet's Envoy config when its last idle pod goes", async () => {
+    const pod = repoPod({
+      id: "pod-sts",
+      poolKey: REPO_URL,
+      podName: "optio-repo-abc-0",
+      state: "ready",
+      activeCount: 0,
+      instanceIndex: 0,
+      managedBy: "statefulset",
+      statefulSetName: "optio-repo-abc",
+    });
+    podPool.idlePods.mockResolvedValueOnce([pod]);
+    podPool.listPods.mockResolvedValueOnce([pod]);
+    vi.mocked(db.select().from(undefined as any).where as any).mockReturnValueOnce({
+      limit: vi.fn().mockResolvedValue([]),
+    });
+
+    await cleanupIdleRepoPods();
+
+    expect(workloadManager.deleteStatefulSet).toHaveBeenCalledWith("optio-repo-abc");
+    expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
+      named("ConfigMap", "envoy-config-optio-repo-abc"),
+    );
   });
 });
 
