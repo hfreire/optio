@@ -719,13 +719,11 @@ export async function enqueueReviewRun(
       runId: run.id,
     });
   }
-  // Pin the fresh head_sha if it drifted.
-  if (headSha !== review.headSha) {
-    await db
-      .update(prReviews)
-      .set({ headSha, updatedAt: new Date() })
-      .where(eq(prReviews.id, prReviewId));
-  }
+  // A new draft gets a fresh auto-submit budget.
+  await db
+    .update(prReviews)
+    .set({ headSha, reconcileAttempts: 0, updatedAt: new Date() })
+    .where(eq(prReviews.id, prReviewId));
 
   const { prReviewRunQueue } = await import("../workers/pr-review-worker.js");
   await prReviewRunQueue.add(
@@ -1121,6 +1119,26 @@ async function markActedThreads(
   }
 }
 
+/** GitHub refuses an approve or a change request from the PR's own author. */
+async function isOwnPullRequest(
+  platform: GitPlatform,
+  ri: RepoIdentifier,
+  prNumber: number,
+): Promise<boolean> {
+  if (platform.type !== "github" || !platform.getViewerLogin) return false;
+  try {
+    const [viewer, pr] = await Promise.all([
+      platform.getViewerLogin(ri),
+      platform.getPullRequest(ri, prNumber),
+    ]);
+    const login = (s: string) => s.toLowerCase().replace(/\[bot\]$/, "");
+    return login(viewer) === login(pr.author);
+  } catch (err) {
+    logger.warn({ err, prNumber }, "Could not tell whether the PR is the reviewer's own");
+    return false;
+  }
+}
+
 async function postReview(
   review: PrReview,
   userId: string | undefined,
@@ -1141,7 +1159,7 @@ async function postReview(
     request_changes: "REQUEST_CHANGES",
     comment: "COMMENT",
   };
-  const event = eventMap[review.verdict ?? "comment"] ?? "COMMENT";
+  const verdictEvent = eventMap[review.verdict ?? "comment"] ?? "COMMENT";
 
   const comments = (review.fileComments ?? [])
     .filter((c) => c.path && c.body)
@@ -1160,6 +1178,10 @@ async function postReview(
   let reviewUrl: string | undefined;
   let postedReviewIds = review.postedReviewIds ?? [];
   if (!threadsOnly) {
+    const event =
+      verdictEvent !== "COMMENT" && (await isOwnPullRequest(platform, ri, review.prNumber))
+        ? "COMMENT"
+        : verdictEvent;
     const result = await platform.submitReview(ri, review.prNumber, {
       event,
       body: summary || fallbackReviewBody(event, comments.length > 0),

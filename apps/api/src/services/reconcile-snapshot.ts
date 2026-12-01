@@ -55,6 +55,9 @@ import { getPod } from "./agent-pod-pool.js";
 import { jobRunCapacity } from "./workflow-service.js";
 import { logger } from "../logger.js";
 
+/** Refused auto-submits after which a review is left for a person to post. */
+export const AUTO_SUBMIT_MAX_ATTEMPTS = 5;
+
 /**
  * Build a WorldSnapshot for a given run.
  *
@@ -598,7 +601,9 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
   // Auto-submit is encoded in repos.externalReviewMode === 'on_pr_post'.
   const repoRowFull = await db.select().from(repos).where(eq(repos.repoUrl, row.repoUrl)).limit(1);
   const autoSubmitOnReady =
-    repoRowFull[0]?.externalReviewMode === "on_pr_post" && !awaitsPerson(row);
+    repoRowFull[0]?.externalReviewMode === "on_pr_post" &&
+    !awaitsPerson(row) &&
+    row.reconcileAttempts < AUTO_SUBMIT_MAX_ATTEMPTS;
   const specWithAuto: PrReviewRunSpec = {
     ...run.spec,
     autoSubmitOnReady,

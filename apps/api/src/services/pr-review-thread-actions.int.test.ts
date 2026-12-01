@@ -18,6 +18,7 @@ const platform = {
     return { url: "https://github.com/o/r/pull/1#review" };
   }),
   getViewerLogin: vi.fn(async () => "optio-bot"),
+  getPullRequest: vi.fn(async () => ({ author: "pr-author" })),
   listReviewThreads: vi.fn(async () => ({
     viewerLogin: "optio-bot",
     threads: [
