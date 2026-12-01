@@ -121,6 +121,7 @@ const k8sObjects = vi.hoisted(() => ({
   createOrPatch: vi.fn(async () => undefined),
   deleteIfExists: vi.fn(async () => undefined),
   listPvcNames: vi.fn(async () => [] as string[]),
+  addLabels: vi.fn(async () => undefined),
 }));
 vi.mock("./k8s-objects.js", () => k8sObjects);
 
@@ -155,6 +156,7 @@ vi.mock("./k8s-workload-service.js", () => ({
 }));
 
 import { sql } from "drizzle-orm";
+import { repoLabel } from "./pod-isolation.js";
 import { db } from "../db/client.js";
 import {
   resolveImage,
@@ -661,7 +663,11 @@ describe("repo pod cluster objects", () => {
       expect.objectContaining({
         kind: "PersistentVolumeClaim",
         metadata: expect.objectContaining({
-          labels: { "managed-by": "optio", "optio.type": "home-pvc" },
+          labels: {
+            "managed-by": "optio",
+            "optio.type": "home-pvc",
+            "optio.repo": repoLabel(REPO_URL, null),
+          },
         }),
       }),
     );
@@ -669,11 +675,16 @@ describe("repo pod cluster objects", () => {
     expect(homeVolume()).toMatchObject({ persistentVolumeClaim: pvcName });
   });
 
-  it("mounts an existing home PVC", async () => {
+  it("mounts an existing home PVC and labels it with its repo", async () => {
     provisionNewPod();
     k8sObjects.createIfMissing.mockResolvedValueOnce(false);
+    k8sObjects.addLabels.mockRejectedValueOnce(new Error("forbidden"));
     await getOrCreateRepoPod(REPO_URL, "main", {});
     expect(homeVolume()).toBeDefined();
+    expect(k8sObjects.addLabels).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "PersistentVolumeClaim" }),
+      { "optio.repo": repoLabel(REPO_URL, null) },
+    );
   });
 
   it("falls back to ephemeral home when the PVC cannot be ensured", async () => {
@@ -986,6 +997,58 @@ describe("getOrCreateRepoPod — nodeSelector and tolerations env vars", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (db as any).where.mockReset().mockReturnThis();
+  });
+
+  it("labels the StatefulSet's claims with their repo", async () => {
+    vi.mocked(isStatefulSetEnabled).mockReturnValue(true);
+    provisionNewPod();
+    workloadManager.ensureStatefulSet.mockResolvedValue({ replicas: 1 });
+    try {
+      await getOrCreateRepoPod(REPO_URL, "main", {});
+      expect(workloadManager.ensureStatefulSet).toHaveBeenCalledWith(
+        expect.objectContaining({ pvcLabels: { "optio.repo": repoLabel(REPO_URL, null) } }),
+      );
+    } finally {
+      vi.mocked(isStatefulSetEnabled).mockReturnValue(false);
+    }
+  });
+
+  it("labels claims an older StatefulSet made without a repo label", async () => {
+    vi.mocked(isStatefulSetEnabled).mockReturnValue(true);
+    provisionNewPod();
+    workloadManager.ensureStatefulSet.mockResolvedValue({ replicas: 1 });
+    k8sObjects.listPvcNames.mockResolvedValueOnce(["home-sts-0", "workspace-sts-0"]);
+    try {
+      await getOrCreateRepoPod(REPO_URL, "main", {});
+      const stsName = workloadManager.ensureStatefulSet.mock.calls[0][0].name;
+      expect(k8sObjects.listPvcNames).toHaveBeenCalledWith(
+        "optio",
+        `app.kubernetes.io/instance=${stsName},!optio.repo`,
+      );
+      for (const name of ["home-sts-0", "workspace-sts-0"]) {
+        expect(k8sObjects.addLabels).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: "PersistentVolumeClaim",
+            metadata: { name, namespace: "optio" },
+          }),
+          { "optio.repo": repoLabel(REPO_URL, null) },
+        );
+      }
+    } finally {
+      vi.mocked(isStatefulSetEnabled).mockReturnValue(false);
+    }
+  });
+
+  it("still provisions the pod when its claims cannot be labelled", async () => {
+    vi.mocked(isStatefulSetEnabled).mockReturnValue(true);
+    provisionNewPod();
+    workloadManager.ensureStatefulSet.mockResolvedValue({ replicas: 1 });
+    k8sObjects.listPvcNames.mockRejectedValueOnce(new Error("forbidden"));
+    try {
+      await expect(getOrCreateRepoPod(REPO_URL, "main", {})).resolves.toBeDefined();
+    } finally {
+      vi.mocked(isStatefulSetEnabled).mockReturnValue(false);
+    }
   });
 
   it("passes placement to the repository StatefulSet spec", async () => {

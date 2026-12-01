@@ -47,6 +47,7 @@ const k8sObjects = vi.hoisted(() => ({
   createIfMissing: vi.fn(async () => true),
   deleteIfExists: vi.fn(async () => undefined),
   listPvcNames: vi.fn(async () => [] as string[]),
+  addLabels: vi.fn(async () => undefined),
 }));
 vi.mock("./k8s-objects.js", () => k8sObjects);
 
@@ -59,6 +60,7 @@ vi.mock("./container-service.js", () => ({ getRuntime: () => runtime }));
 import { PassThrough, Readable } from "node:stream";
 import { db } from "../db/client.js";
 import { logger } from "../logger.js";
+import { repoLabel } from "./pod-isolation.js";
 import {
   POD_COMMAND_TIMEOUT_MS,
   PodCommandError,
@@ -362,16 +364,23 @@ describe("shared directory cluster operations", () => {
   });
 
   it("creates a cache PVC sized for all shared directories", async () => {
-    const result = await ensureCachePvcForPod(REPO, 0, [
-      dir,
-      { ...(dir as object), name: "pip" } as never,
-    ]);
+    const result = await ensureCachePvcForPod(
+      REPO,
+      0,
+      [dir, { ...(dir as object), name: "pip" } as never],
+      undefined,
+      "ws-1",
+    );
     expect(k8sObjects.createIfMissing).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "PersistentVolumeClaim",
         metadata: expect.objectContaining({
           name: result!.pvcName,
-          labels: { "managed-by": "optio", "optio.type": "cache-pvc" },
+          labels: {
+            "managed-by": "optio",
+            "optio.type": "cache-pvc",
+            "optio.repo": repoLabel(REPO, "ws-1"),
+          },
         }),
         spec: expect.objectContaining({ resources: { requests: { storage: "4Gi" } } }),
       }),
@@ -381,6 +390,19 @@ describe("shared directory cluster operations", () => {
   it("returns null when the cache PVC cannot be created", async () => {
     k8sObjects.createIfMissing.mockRejectedValueOnce(new Error("forbidden"));
     expect(await ensureCachePvcForPod(REPO, 0, [dir])).toBeNull();
+  });
+
+  it("labels an existing cache PVC with its repo", async () => {
+    k8sObjects.createIfMissing.mockResolvedValueOnce(false);
+    k8sObjects.addLabels.mockRejectedValueOnce(new Error("forbidden"));
+
+    const result = await ensureCachePvcForPod(REPO, 0, [dir], undefined, "ws-1");
+
+    expect(result).not.toBeNull();
+    expect(k8sObjects.addLabels).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ name: result!.pvcName }) }),
+      { "optio.repo": repoLabel(REPO, "ws-1") },
+    );
   });
 
   it("clears a directory without putting its path in a shell script", async () => {
@@ -452,21 +474,27 @@ describe("shared directory cluster operations", () => {
   });
 
   it.each([
-    [cleanupCachePvcsForRepo, "optio.type=cache-pvc", "optio-cache-"],
-    [cleanupHomePvcsForRepo, "optio.type=home-pvc", "optio-home-"],
-  ])("deletes only the repo's labelled PVCs", async (cleanup, selector, prefix) => {
-    const mine = `${prefix}https---github-com-o-r-0`;
-    k8sObjects.listPvcNames.mockResolvedValueOnce([mine, `${prefix}https---github-com-x-y-0`]);
+    [cleanupCachePvcsForRepo, "optio.type=cache-pvc"],
+    [cleanupHomePvcsForRepo, "optio.type in (home-pvc,workspace-pvc)"],
+  ])("deletes the PVCs labelled with the repo", async (cleanup, typeSelector) => {
+    k8sObjects.listPvcNames.mockResolvedValueOnce([
+      "home-optio-repo-abc-0",
+      "workspace-optio-repo-abc-0",
+    ]);
 
-    await cleanup(REPO);
+    await cleanup(REPO, "ws-1");
 
-    expect(k8sObjects.listPvcNames).toHaveBeenCalledWith("optio", selector);
-    expect(k8sObjects.deleteIfExists).toHaveBeenCalledTimes(1);
-    expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "PersistentVolumeClaim",
-        metadata: { name: mine, namespace: "optio" },
-      }),
+    expect(k8sObjects.listPvcNames).toHaveBeenCalledWith(
+      "optio",
+      `optio.repo=${repoLabel(REPO, "ws-1")},${typeSelector}`,
     );
+    for (const name of ["home-optio-repo-abc-0", "workspace-optio-repo-abc-0"]) {
+      expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "PersistentVolumeClaim",
+          metadata: { name, namespace: "optio" },
+        }),
+      );
+    }
   });
 });

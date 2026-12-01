@@ -72,6 +72,19 @@ export async function deleteIfExists(obj: NamedObject): Promise<void> {
   }
 }
 
+/** Adds labels to the object, keeping the ones it has. */
+export async function addLabels(obj: NamedObject, labels: Record<string, string>): Promise<void> {
+  const { name, namespace } = obj.metadata;
+  await k8s().objects.patch(
+    { apiVersion: obj.apiVersion, kind: obj.kind, metadata: { name, namespace, labels } },
+    undefined,
+    undefined,
+    "optio",
+    undefined,
+    PatchStrategy.MergePatch,
+  );
+}
+
 /** Names of the namespace's PersistentVolumeClaims that match a label selector. */
 export async function listPvcNames(namespace: string, labelSelector: string): Promise<string[]> {
   const list = await k8s().core.listNamespacedPersistentVolumeClaim({ namespace, labelSelector });
