@@ -148,6 +148,8 @@ export interface PrInboxStatus {
 export interface PrViewer {
   /** The viewer's handles on the platforms (GitHub login, GitLab username). */
   handles: string[];
+  /** Teams (`org/slug`) whose review requests count as asking the viewer. */
+  teams?: string[];
 }
 
 export const PR_STALE_AFTER_MS = 2 * 24 * 60 * 60 * 1000;
@@ -223,12 +225,22 @@ function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** The requested teams the viewer opted into, as GitHub names them. */
+function viewerTeamRequests(facts: PrFacts, viewer: PrViewer): string[] {
+  const mine = new Set((viewer.teams ?? []).map(lc));
+  return facts.requestedTeams.filter((t) => mine.has(lc(t)));
+}
+
 /** The viewer's relation to the PR. An agent the viewer started makes them its author. */
 export function prRole(facts: PrFacts, viewer: PrViewer, agent?: PrAgentLink | null): PrRole {
   const me = new Set(viewer.handles.map(lc));
   const isMe = (h: string) => me.has(lc(h));
   if (isMe(facts.author) || agent?.startedByViewer) return "author";
-  if (facts.requestedReviewers.some(isMe) || facts.reviews.some((r) => isMe(r.author))) {
+  if (
+    facts.requestedReviewers.some(isMe) ||
+    facts.reviews.some((r) => isMe(r.author)) ||
+    viewerTeamRequests(facts, viewer).length > 0
+  ) {
     return "reviewer";
   }
   if (facts.assignees.some(isMe)) return "assignee";
@@ -457,13 +469,19 @@ export function derivePrStatus(
     const mine = facts.reviews
       .filter((r) => isMe(r.author))
       .sort((a, b) => time(b.submittedAt) - time(a.submittedAt))[0];
-    const requested = facts.requestedReviewers.some(isMe);
+    const askedMe = facts.requestedReviewers.some(isMe);
+    const [team] = viewerTeamRequests(facts, viewer);
+    const requested = askedMe || team !== undefined;
     const draftReady = opts.optioReview?.state === "ready";
     // Many teams don't review a red PR: it's the author's move until CI passes.
     if (requested && facts.checks === "failing") {
       return make(
         "wait_author",
-        mine ? "Asked again · CI failing" : "Review requested · CI failing",
+        mine
+          ? "Asked again · CI failing"
+          : askedMe
+            ? "Review requested · CI failing"
+            : `Review requested from ${team} · CI failing`,
         facts.lastPushAt ?? facts.updatedAt,
       );
     }
@@ -471,14 +489,24 @@ export function derivePrStatus(
       if (draftReady) {
         return make(
           "optio_review_ready",
-          `@${facts.author} asked you · draft waiting`,
+          askedMe
+            ? `@${facts.author} asked you · draft waiting`
+            : `Requested from ${team} · draft waiting`,
           facts.updatedAt,
         );
       }
-      return make("review", `Requested by @${facts.author}`, facts.createdAt);
+      return make(
+        "review",
+        askedMe ? `Requested by @${facts.author}` : `Requested from ${team}`,
+        facts.createdAt,
+      );
     }
     if (requested && mine) {
-      return make("rereview", `@${facts.author} asked again`, facts.lastPushAt ?? facts.updatedAt);
+      return make(
+        "rereview",
+        askedMe ? `@${facts.author} asked again` : `${team} asked again`,
+        facts.lastPushAt ?? facts.updatedAt,
+      );
     }
     const reply = replyStatus();
     if (reply) return reply;

@@ -34,6 +34,7 @@ import {
   type AgentType,
 } from "@optio/shared";
 import { NotificationPreferences } from "@/components/notifications/notification-preferences";
+import { ReviewTeamsSettings } from "@/components/settings/review-teams-settings";
 import { ApiKeysManager } from "@/components/settings/api-keys-manager";
 import { CredentialLifetimeSettings } from "@/components/settings/credential-lifetime-settings";
 import { RemoteWorkspaceConnections } from "@/components/settings/remote-workspace-connections";
@@ -2434,7 +2435,12 @@ export default function SettingsPage() {
             id: "notifications",
             title: "Notifications",
             description: "Choose what needs your attention and where to hear about it.",
-            content: <NotificationPreferences />,
+            content: (
+              <>
+                <NotificationPreferences />
+                <ReviewTeamsSettings />
+              </>
+            ),
           },
         ]}
       />
