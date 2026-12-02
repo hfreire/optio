@@ -14,6 +14,10 @@ const getOwnGitHubToken = vi.fn();
 vi.mock("./github-token-service.js", () => ({
   getOwnGitHubToken: (...a: unknown[]) => getOwnGitHubToken(...a),
 }));
+const retrieveSecret = vi.fn();
+vi.mock("./secret-service.js", () => ({
+  retrieveSecret: (...a: unknown[]) => retrieveSecret(...a),
+}));
 vi.mock("../logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -59,6 +63,7 @@ beforeEach(() => {
   updates.length = 0;
   row = { reviewTeams: null };
   getOwnGitHubToken.mockResolvedValue("ghu_own");
+  retrieveSecret.mockRejectedValue(new Error("Secret not found: GITHUB_TOKEN (scope: user)"));
 });
 
 describe("listUserTeams", () => {
@@ -96,12 +101,38 @@ describe("listUserTeams", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("refuses without the user's own GitHub token, never using a fallback", async () => {
+  it("falls back to the user's private GITHUB_TOKEN without a GitHub sign-in", async () => {
+    getOwnGitHubToken.mockResolvedValue(null);
+    retrieveSecret.mockResolvedValue("ghp_private");
+    fetchMock.mockResolvedValueOnce(page([gh("acme", "int")]));
+    expect(await listUserTeams("u1")).toHaveLength(1);
+    expect(retrieveSecret).toHaveBeenCalledWith("GITHUB_TOKEN", "user", undefined, "u1");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer ghp_private");
+  });
+
+  it("prefers the GitHub sign-in token over the private GITHUB_TOKEN", async () => {
+    retrieveSecret.mockResolvedValue("ghp_private");
+    fetchMock.mockResolvedValueOnce(page([]));
+    await listUserTeams("u1");
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe("Bearer ghu_own");
+  });
+
+  it("refuses without a token of the user's own, never using a shared one", async () => {
     getOwnGitHubToken.mockResolvedValue(null);
     await expect(listUserTeams("u1")).rejects.toMatchObject({
       name: "ReviewTeamsError",
       reason: "no_own_token",
+      message: expect.stringContaining("private GITHUB_TOKEN"),
     });
+    expect(retrieveSecret).toHaveBeenCalledTimes(1);
+    expect(retrieveSecret.mock.calls[0][1]).toBe("user");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports an unreadable private GITHUB_TOKEN as a GitHub error", async () => {
+    getOwnGitHubToken.mockResolvedValue(null);
+    retrieveSecret.mockRejectedValue(new Error("Unsupported state or unable to authenticate data"));
+    await expect(listUserTeams("u1")).rejects.toMatchObject({ reason: "github_error" });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

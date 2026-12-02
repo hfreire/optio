@@ -4,6 +4,7 @@ import { users } from "../db/schema.js";
 import { logger } from "../logger.js";
 import { getRedisClient } from "./event-bus.js";
 import { getOwnGitHubToken } from "./github-token-service.js";
+import { retrieveSecret } from "./secret-service.js";
 
 const TEAMS_CACHE_TTL_SECS = 60 * 60;
 const PAGE_SIZE = 100;
@@ -84,24 +85,36 @@ async function fetchTeams(token: string): Promise<GitHubTeam[]> {
   return teams;
 }
 
+async function privateGitHubToken(userId: string): Promise<string | null> {
+  try {
+    return await retrieveSecret("GITHUB_TOKEN", "user", undefined, userId);
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Secret not found")) return null;
+    logger.warn({ userId, err }, "Could not read the user's private GITHUB_TOKEN to list teams");
+    throw new ReviewTeamsError("github_error", "Couldn't read your private GITHUB_TOKEN");
+  }
+}
+
 /**
- * The user's GitHub teams, read with their own token (a deployment token
- * would list someone else's teams) and cached for an hour.
+ * The user's GitHub teams, cached for an hour. Read only with a token of
+ * their own (GitHub sign-in, else a private GITHUB_TOKEN): `/user/teams`
+ * answers for the token's owner, so a shared token would list someone else's.
  */
 export async function listUserTeams(userId: string): Promise<GitHubTeam[]> {
   const cached = await readCache(userId);
   if (cached) return cached;
-  const token = await getOwnGitHubToken(userId).catch((err: unknown) => {
+  const signInToken = await getOwnGitHubToken(userId).catch((err: unknown) => {
     logger.warn({ userId, err }, "Could not refresh the user's GitHub token to list teams");
     throw new ReviewTeamsError(
       "github_error",
       "Couldn't refresh your GitHub sign-in to list teams",
     );
   });
+  const token = signInToken ?? (await privateGitHubToken(userId));
   if (!token) {
     throw new ReviewTeamsError(
       "no_own_token",
-      "Sign in with GitHub or link your GitHub account to list your teams",
+      "Sign in with GitHub, or add a private GITHUB_TOKEN with read:org, to list your teams",
     );
   }
   let teams: GitHubTeam[];
