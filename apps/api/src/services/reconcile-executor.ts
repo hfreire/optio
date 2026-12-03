@@ -1122,6 +1122,10 @@ async function applyLaunchReviewRun(
     return { status: "error", reason: "wrong_kind", error: new Error("not pr-review") };
   }
   const prReviewId = snapshot.run.ref.id;
+  // The PR sweep relaunches with a CAS on the same version, so one push starts one run.
+  if ((await casUpdate("pr_reviews", prReviewId, snapshot.run.status.updatedAt, {})) === "stale") {
+    return { status: "stale", reason: "cas_failed_launch_review_run" };
+  }
   const { enqueueReviewRun } = await import("./pr-review-service.js");
   try {
     await enqueueReviewRun(prReviewId, action.runKind, {

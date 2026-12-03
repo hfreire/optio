@@ -43,7 +43,7 @@ import {
   prReviewEvents,
   prReviewChatMessages,
 } from "../db/schema.js";
-import { eq, and, sql, asc, desc, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
+import { eq, and, sql, asc, desc, inArray, isNull, lt, ne, or, type SQL } from "drizzle-orm";
 import { getGitPlatformForRepo } from "./git-token-service.js";
 import { enqueueReconcile } from "./reconcile-queue.js";
 import * as runLogService from "./run-log-service.js";
@@ -695,23 +695,62 @@ export async function enqueueReviewRun(
     });
   }
 
-  const [run] = await db
-    .insert(prReviewRuns)
-    .values({
-      ...(opts.id ? { id: opts.id } : {}),
-      prReviewId,
-      kind,
-      state: PrReviewRunState.QUEUED,
-      prompt: renderedPrompt,
-      resumeSessionId: opts.resumeSessionId ?? null,
-      metadata: {
-        taskFileContent,
-        taskFilePath: REVIEW_TASK_FILE_PATH,
-        claudeModel: repoConfig.reviewModel ?? "sonnet",
-        ...(threadMarks && { threadWatermarks: threadMarks }),
-      },
-    })
-    .returning();
+  // The PR sweep and the reconciler can both launch on one push; the row lock
+  // makes the second of them reuse the first one's run instead of starting another.
+  const { run, reused } = await db.transaction(async (tx) => {
+    await tx
+      .select({ id: prReviews.id })
+      .from(prReviews)
+      .where(eq(prReviews.id, prReviewId))
+      .for("update");
+    if (kind !== "chat") {
+      const [active] = await tx
+        .select()
+        .from(prReviewRuns)
+        .where(
+          and(
+            eq(prReviewRuns.prReviewId, prReviewId),
+            ne(prReviewRuns.kind, "chat"),
+            inArray(prReviewRuns.state, [
+              PrReviewRunState.QUEUED,
+              PrReviewRunState.PROVISIONING,
+              PrReviewRunState.RUNNING,
+            ]),
+          ),
+        )
+        .limit(1);
+      if (active) return { run: active, reused: true };
+    }
+    const [inserted] = await tx
+      .insert(prReviewRuns)
+      .values({
+        ...(opts.id ? { id: opts.id } : {}),
+        prReviewId,
+        kind,
+        state: PrReviewRunState.QUEUED,
+        prompt: renderedPrompt,
+        resumeSessionId: opts.resumeSessionId ?? null,
+        metadata: {
+          taskFileContent,
+          taskFilePath: REVIEW_TASK_FILE_PATH,
+          claudeModel: repoConfig.reviewModel ?? "sonnet",
+          ...(threadMarks && { threadWatermarks: threadMarks }),
+        },
+      })
+      .returning();
+    return { run: inserted, reused: false };
+  });
+  if (reused) {
+    logger.info(
+      { prReviewId, runId: run.id, kind },
+      "Review run already active; not starting another",
+    );
+    if (run.state === PrReviewRunState.QUEUED) {
+      const { prReviewRunQueue } = await import("../workers/pr-review-worker.js");
+      await prReviewRunQueue.add("process-pr-review-run", { runId: run.id }, { jobId: run.id });
+    }
+    return run;
+  }
 
   // Ensure parent state reflects that a run is in flight.
   if (review.state !== PrReviewState.REVIEWING) {

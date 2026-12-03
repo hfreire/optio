@@ -466,6 +466,10 @@ describe("two overlapping sweeps", () => {
         .update(prReviews)
         .set({ state: "ready", updatedAt: new Date() })
         .where(eq(prReviews.id, review.id));
+      await db
+        .update(prReviewRuns)
+        .set({ state: "completed" })
+        .where(eq(prReviewRuns.prReviewId, review.id));
       pr.headSha = "bbbb2222";
       await Promise.all([sweepExternalPrs(), sweepExternalPrs()]);
       expect(await reviewsOfPr()).toHaveLength(1);
@@ -510,6 +514,10 @@ describe("PR review launches", () => {
         .update(prReviews)
         .set({ state: "ready", updatedAt: new Date() })
         .where(eq(prReviews.id, id));
+      await db
+        .update(prReviewRuns)
+        .set({ state: "completed" })
+        .where(eq(prReviewRuns.prReviewId, id));
       const manual = await launchPrReview({ prUrl: pr.url });
       expect(manual).not.toHaveProperty("raced");
       expect(manual.review.id).toBe(id);
