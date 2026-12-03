@@ -107,6 +107,42 @@ describe("GitHub", () => {
     expect(matchGitHubTrigger({ login: "jon-wiggins", events: ["mentioned"] }, plain)).toBeNull();
   });
 
+  it("names a requested team by org and slug", () => {
+    const ev = normalizeGitHubEvent("pull_request", {
+      action: "review_requested",
+      repository: REPO,
+      pull_request: PR,
+      requested_team: { slug: "Int", name: "Integrations" },
+    })!;
+    expect(ev.targets).toEqual(["team:acme/int"]);
+  });
+
+  it("fires review_requested for a configured team, with or without a login", () => {
+    const ev = normalizeGitHubEvent("pull_request", {
+      action: "review_requested",
+      repository: REPO,
+      pull_request: PR,
+      requested_team: { slug: "int" },
+    })!;
+    expect(matchGitHubTrigger({ teams: ["Acme/Int"] }, ev)).toBe("review_requested");
+    expect(matchGitHubTrigger({ login: "jon", teams: ["acme/int"] }, ev)).toBe("review_requested");
+    expect(matchGitHubTrigger({ login: "jon" }, ev)).toBeNull();
+    expect(matchGitHubTrigger({ teams: ["acme/other"] }, ev)).toBeNull();
+    expect(matchGitHubTrigger({ teams: ["other/int"] }, ev)).toBeNull();
+    expect(matchGitHubTrigger({ teams: ["acme/int"], events: ["mentioned"] }, ev)).toBeNull();
+    expect(matchGitHubTrigger({ teams: ["acme/int"], repos: ["acme/other"] }, ev)).toBeNull();
+  });
+
+  it("a configured team does not make mentions or assignments fire", () => {
+    const ev = normalizeGitHubEvent("pull_request", {
+      action: "assigned",
+      repository: REPO,
+      pull_request: PR,
+      assignee: { login: "jon" },
+    })!;
+    expect(matchGitHubTrigger({ teams: ["acme/int"] }, ev)).toBeNull();
+  });
+
   it("matches only the configured login, repos, and kinds", () => {
     const ev = normalizeGitHubEvent("pull_request", {
       action: "review_requested",

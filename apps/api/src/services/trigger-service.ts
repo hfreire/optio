@@ -148,11 +148,21 @@ export function validateTriggerConfig(
       const bad = config.events.find((e) => !GITHUB_EVENT_KINDS.includes(e));
       if (bad) return `Unknown GitHub event kind: ${String(bad)}`;
     }
-    const personal = (config?.events as string[] | undefined)?.some((e) =>
+    if (config?.teams !== undefined) {
+      if (!isStringArray(config.teams)) return "github.teams must be an array of org/slug";
+      if (config.teams.some((t) => !/^[^/\s]+\/[^/\s]+$/.test(t))) {
+        return "github.teams entries must be org/slug";
+      }
+    }
+    const teams = config?.teams;
+    const events = config?.events as string[] | undefined;
+    const personal = events?.some((e) =>
       (GITHUB_PERSONAL_EVENT_KINDS as readonly string[]).includes(e),
     );
+    const teamsOnly = !!teams?.length && !!events && events.every((e) => e === "review_requested");
     if (
       (personal || !config?.events) &&
+      !teamsOnly &&
       (typeof config?.login !== "string" || !config.login.trim())
     ) {
       return "GitHub triggers need config.login (a GitHub username) for review / mention / assign events";

@@ -320,6 +320,70 @@ describe("derivePrStatus — reviewer", () => {
   });
 });
 
+describe("team review requests", () => {
+  const withTeam = { handles: ["nobody"], teams: ["FeverEnergy/Int"] };
+  const asked = pr({ requestedReviewers: [], requestedTeams: ["feverenergy/int"] });
+
+  it("makes the viewer a reviewer when an opted-in team is requested", () => {
+    expect(prRole(asked, withTeam)).toBe("reviewer");
+    expect(prRole(asked, { handles: ["nobody"] })).toBe("none");
+    expect(prRole(asked, { handles: ["nobody"], teams: ["feverenergy/other"] })).toBe("none");
+  });
+
+  it("is the viewer's move to review, saying which team asked", () => {
+    expect(derive(asked, withTeam)).toMatchObject({
+      role: "reviewer",
+      owner: "you",
+      action: "review",
+      detail: "Requested from feverenergy/int",
+    });
+  });
+
+  it("falls back to normal behaviour once the team request is gone", () => {
+    expect(derive(pr({ requestedReviewers: [], requestedTeams: [] }), withTeam)).toMatchObject({
+      role: "none",
+      owner: "others",
+    });
+  });
+
+  it("prefers the personal request's wording", () => {
+    const both = pr({ requestedReviewers: ["nobody"], requestedTeams: ["feverenergy/int"] });
+    expect(derive(both, withTeam).detail).toBe("Requested by @jon");
+  });
+
+  it("asks again when the viewer already reviewed", () => {
+    const again = pr({
+      requestedReviewers: [],
+      requestedTeams: ["feverenergy/int"],
+      reviews: [{ author: "nobody", state: "commented", submittedAt: hoursAgo(20) }],
+    });
+    expect(derive(again, withTeam)).toMatchObject({
+      action: "rereview",
+      detail: "feverenergy/int asked again",
+    });
+  });
+
+  it("waits for the author while CI fails", () => {
+    expect(derive(pr({ ...asked, checks: "failing" }), withTeam)).toMatchObject({
+      action: "wait_author",
+      detail: "Review requested from feverenergy/int · CI failing",
+    });
+  });
+
+  it("leaves the viewer's own PRs alone", () => {
+    const own = pr({
+      author: "nobody",
+      requestedReviewers: [],
+      requestedTeams: ["feverenergy/int"],
+    });
+    expect(derive(own, withTeam)).toMatchObject({
+      role: "author",
+      action: "wait_review",
+      detail: "Waiting on @feverenergy/int",
+    });
+  });
+});
+
 describe("derivePrStatus — mentioned / none", () => {
   it("a fresh mention → reply", () => {
     const s = derive(pr({ comments: [{ author: "kim", at: hoursAgo(1), mentions: ["sam"] }] }), {

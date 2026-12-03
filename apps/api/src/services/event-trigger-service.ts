@@ -309,7 +309,8 @@ export function normalizeGitHubEvent(eventName: string, payload: unknown): GitHu
         const reviewer = str(obj(p.requested_reviewer).login);
         if (reviewer) targets.add(reviewer.toLowerCase());
         const team = str(obj(p.requested_team).slug);
-        if (team) targets.add(`team:${team.toLowerCase()}`);
+        const org = repoFullName.split("/")[0];
+        if (team && org) targets.add(`team:${org.toLowerCase()}/${team.toLowerCase()}`);
       } else if (action === "assigned") {
         kinds.add("assigned");
         const assignee = str(obj(p.assignee).login);
@@ -810,13 +811,14 @@ export function matchGitHubTrigger(
   );
   const login = lower(stripAt(config.login ?? ""));
   const targets = new Set(event.targets.map(lower));
+  const teamRequested = (config.teams ?? []).some((t) => targets.has(`team:${lower(t)}`));
   // Nothing an ignored account does fires it — a comment, a review, an
   // edit, a push, a PR it opens.
   if (githubActorIgnored(config, event)) return null;
 
   for (const kind of GITHUB_KIND_ORDER) {
     if (!wanted.has(kind) || !event.kinds.includes(kind)) continue;
-    if (GITHUB_PERSONAL_KINDS.has(kind)) {
+    if (GITHUB_PERSONAL_KINDS.has(kind) && !(kind === "review_requested" && teamRequested)) {
       if (!login || !targets.has(login)) continue;
       // Don't fire on your own comments mentioning yourself.
       if (kind === "mentioned" && lower(event.actor) === login && event.commentBody) continue;

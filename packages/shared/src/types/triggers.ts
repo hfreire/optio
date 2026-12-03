@@ -264,6 +264,11 @@ export interface GitHubTriggerConfig {
    */
   login?: string;
   /**
+   * GitHub teams (`org/slug`): `review_requested` also fires when one of
+   * these is asked to review, whatever `login` is.
+   */
+  teams?: string[];
+  /**
    * Restrict to these `owner/name` repos (empty = any). A scheduled Task
    * with no filter listens to its own repo only.
    */
@@ -317,7 +322,7 @@ export interface GitHubTriggerConfig {
 /** One normalized GitHub happening (from the webhook payload). */
 export interface GitHubEvent {
   kinds: GitHubEventKind[];
-  /** Logins the event concerns: requested reviewer, assignee, @-mentions. */
+  /** Logins the event concerns (requested reviewer, assignee, @-mentions) and `team:<org>/<slug>`. */
   targets: string[];
   repo: string;
   repoUrl: string;
