@@ -2843,10 +2843,15 @@ data class LocalChangedEvent(
 data class McpServerConfig(
     val id: String,
     val name: String,
-    val command: String,
+    /** Stdio server: the executable. Exactly one of `command` and `url` is set. */
+    val command: String? = null,
     val args: List<String>,
     val env: Map<String, String>? = null,
     val installCommand: String? = null,
+    /** Remote streamable-HTTP server: an `http:` or `https:` URL. */
+    val url: String? = null,
+    /** Request headers of an HTTP server; values may be `${{SECRET_NAME}}` references. */
+    val headers: Map<String, String>? = null,
     /** "global" or repo URL */
     val scope: String,
     val repoUrl: String? = null,
@@ -2870,10 +2875,13 @@ data class CreateMcpServerInput(
     val name: String,
     /** `me` makes it the caller's private server; the organization's (default) need an admin. */
     val owner: ResourceOwner? = null,
-    val command: String,
+    /** Stdio: `command`, `args`, `env`, `installCommand`. HTTP: `url`, `headers`. Exactly one of `command` and `url`. */
+    val command: String? = null,
     val args: List<String>? = null,
     val env: Map<String, String>? = null,
     val installCommand: String? = null,
+    val url: String? = null,
+    val headers: Map<String, String>? = null,
     val repoUrl: String? = null,
     val enabled: Boolean? = null,
 )
@@ -2885,6 +2893,8 @@ data class UpdateMcpServerInput(
     val args: List<String>? = null,
     val env: Map<String, String>? = null,
     val installCommand: String? = null,
+    val url: String? = null,
+    val headers: Map<String, String>? = null,
     val enabled: Boolean? = null,
 )
 

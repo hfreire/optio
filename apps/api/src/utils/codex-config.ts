@@ -8,12 +8,22 @@
  * file, and because Codex also writes its session logs there, which must
  * never land in the checkout.
  */
-/** An MCP server as `.mcp.json` carries it (stdio only). */
-export interface CodexMcpServer {
+/** A stdio MCP server as `.mcp.json` carries it. */
+export interface McpStdioEntry {
   command: string;
   args: string[];
   env?: Record<string, string>;
 }
+
+/** A streamable-HTTP MCP server as `.mcp.json` carries it (`type: "http"` is added on write). */
+export interface McpHttpEntry {
+  url: string;
+  headers?: Record<string, string>;
+}
+
+export type McpServerEntry = McpStdioEntry | McpHttpEntry;
+
+export const isHttpEntry = (s: McpServerEntry): s is McpHttpEntry => "url" in s;
 
 /** The env var the exec scripts turn into `CODEX_HOME`. */
 export const OPTIO_CODEX_HOME = "OPTIO_CODEX_HOME";
@@ -61,10 +71,21 @@ export function tomlKey(key: string): string {
  * The `config.toml` fragment declaring these MCP servers to Codex, in the
  * order given. Empty when there are none.
  */
-export function codexMcpConfigToml(servers: Record<string, CodexMcpServer>): string {
+export function codexMcpConfigToml(servers: Record<string, McpServerEntry>): string {
   const lines: string[] = [];
   for (const [name, server] of Object.entries(servers)) {
     lines.push(`[mcp_servers.${tomlKey(name)}]`);
+    if (isHttpEntry(server)) {
+      lines.push(`url = ${tomlString(server.url)}`);
+      const headers = Object.entries(server.headers ?? {});
+      if (headers.length > 0) {
+        lines.push("");
+        lines.push(`[mcp_servers.${tomlKey(name)}.http_headers]`);
+        for (const [k, v] of headers) lines.push(`${tomlKey(k)} = ${tomlString(v)}`);
+      }
+      lines.push("");
+      continue;
+    }
     lines.push(`command = ${tomlString(server.command)}`);
     lines.push(`args = [${server.args.map(tomlString).join(", ")}]`);
     const env = Object.entries(server.env ?? {});

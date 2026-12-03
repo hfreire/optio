@@ -15,6 +15,7 @@ import { ErrorResponseSchema, IdParamsSchema } from "../schemas/common.js";
 import { McpServerSchema } from "../schemas/integration.js";
 import { requireRole } from "../plugins/auth.js";
 import { withManagedBy } from "../services/config/managed.js";
+import { checkTransport, mcpHeadersSchema, mcpUrlSchema } from "../schemas/mcp-server.js";
 
 const scopeQuerySchema = z
   .object({
@@ -25,10 +26,12 @@ const scopeQuerySchema = z
 const createMcpServerSchema = z
   .object({
     name: z.string().min(1),
-    command: z.string().min(1).describe("Executable command the MCP server runs"),
+    command: z.string().min(1).optional().describe("Stdio server: the executable it runs"),
     args: z.array(z.string()).optional(),
     env: z.record(z.string()).optional().describe("Environment variable bag"),
     installCommand: z.string().optional().describe("Optional install step to run once"),
+    url: mcpUrlSchema.optional().describe("HTTP server: its streamable-HTTP endpoint"),
+    headers: mcpHeadersSchema.optional(),
     repoUrl: z.string().optional().describe("Optional repo scope; empty means global"),
     enabled: z.boolean().optional(),
     owner: z
@@ -38,7 +41,8 @@ const createMcpServerSchema = z
         "Who it belongs to: the organization (`workspace`, the default) or the caller (`me`)",
       ),
   })
-  .describe("Body for creating an MCP server");
+  .superRefine((value, ctx) => checkTransport(value, ctx, { requireOne: true }))
+  .describe("Body for creating an MCP server: a stdio one (`command`) or an HTTP one (`url`)");
 
 const updateMcpServerSchema = z
   .object({
@@ -47,8 +51,11 @@ const updateMcpServerSchema = z
     args: z.array(z.string()).optional(),
     env: z.record(z.string()).nullable().optional(),
     installCommand: z.string().nullable().optional(),
+    url: mcpUrlSchema.optional(),
+    headers: mcpHeadersSchema.nullable().optional(),
     enabled: z.boolean().optional(),
   })
+  .superRefine((value, ctx) => checkTransport(value, ctx, { requireOne: false }))
   .describe("Partial update to an MCP server");
 
 const ServersListResponseSchema = z.object({ servers: z.array(McpServerSchema) });
@@ -156,7 +163,7 @@ export async function mcpServerRoutes(rawApp: FastifyInstance) {
         workspaceId: req.user?.workspaceId ?? null,
         userId: req.user?.id,
         action: "mcp_server.create",
-        params: { name: req.body.name, command: req.body.command },
+        params: { name: req.body.name, command: req.body.command, url: req.body.url },
         result: { id: server.id },
         success: true,
       }).catch(() => {});
@@ -176,7 +183,12 @@ export async function mcpServerRoutes(rawApp: FastifyInstance) {
         tags: ["Repos & Integrations"],
         params: IdParamsSchema,
         body: updateMcpServerSchema,
-        response: { 200: ServerResponseSchema, 403: ErrorResponseSchema, 404: ErrorResponseSchema },
+        response: {
+          200: ServerResponseSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+        },
       },
     },
     async (req, reply) => {
@@ -187,12 +199,27 @@ export async function mcpServerRoutes(rawApp: FastifyInstance) {
       if (!canChange(existing.ownerUserId, actor, actor.isAdmin, "edit")) {
         return reply.status(403).send({ error: changeRefusal(existing.ownerUserId, "MCP server") });
       }
+      const { command, args, env, installCommand, url, headers } = req.body;
+      const stdioFields = [command, args, env, installCommand].some((v) => v !== undefined);
+      const httpFields = [url, headers].some((v) => v !== undefined);
+      if ((existing.url && stdioFields) || (!existing.url && httpFields)) {
+        return reply.status(400).send({
+          error: `An ${existing.url ? "HTTP" : "stdio"} MCP server cannot take ${
+            existing.url ? "stdio" : "HTTP"
+          } fields`,
+        });
+      }
       const server = await mcpService.updateMcpServer(id, req.body);
       logAction({
         workspaceId: req.user?.workspaceId ?? null,
         userId: req.user?.id,
         action: "mcp_server.update",
-        params: { mcpServerId: id, ...req.body },
+        params: {
+          mcpServerId: id,
+          ...req.body,
+          env: env && Object.keys(env),
+          headers: headers && Object.keys(headers),
+        },
         result: { id },
         success: true,
       }).catch(() => {});

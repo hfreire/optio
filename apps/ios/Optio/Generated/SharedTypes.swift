@@ -5920,10 +5920,15 @@ public struct LocalChangedEvent: Codable, Hashable, Sendable {
 public struct McpServerConfig: Codable, Hashable, Sendable {
     public let id: String
     public let name: String
-    public let command: String
+    /// Stdio server: the executable. Exactly one of `command` and `url` is set.
+    public let command: String?
     public let args: [String]
     public let env: [String: String]?
     public let installCommand: String?
+    /// Remote streamable-HTTP server: an `http:` or `https:` URL.
+    public let url: String?
+    /// Request headers of an HTTP server; values may be `${{SECRET_NAME}}` references.
+    public let headers: [String: String]?
     /// "global" or repo URL
     public let scope: String
     public let repoUrl: String?
@@ -5946,6 +5951,8 @@ public struct McpServerConfig: Codable, Hashable, Sendable {
         case args = "args"
         case env = "env"
         case installCommand = "installCommand"
+        case url = "url"
+        case headers = "headers"
         case scope = "scope"
         case repoUrl = "repoUrl"
         case workspaceId = "workspaceId"
@@ -5960,10 +5967,12 @@ public struct McpServerConfig: Codable, Hashable, Sendable {
     public init(
         id: String,
         name: String,
-        command: String,
+        command: String? = nil,
         args: [String],
         env: [String: String]? = nil,
         installCommand: String? = nil,
+        url: String? = nil,
+        headers: [String: String]? = nil,
         scope: String,
         repoUrl: String? = nil,
         workspaceId: String? = nil,
@@ -5980,6 +5989,8 @@ public struct McpServerConfig: Codable, Hashable, Sendable {
         self.args = args
         self.env = env
         self.installCommand = installCommand
+        self.url = url
+        self.headers = headers
         self.scope = scope
         self.repoUrl = repoUrl
         self.workspaceId = workspaceId
@@ -5996,10 +6007,13 @@ public struct CreateMcpServerInput: Codable, Hashable, Sendable {
     public let name: String
     /// `me` makes it the caller's private server; the organization's (default) need an admin.
     public let owner: ResourceOwner?
-    public let command: String
+    /// Stdio: `command`, `args`, `env`, `installCommand`. HTTP: `url`, `headers`. Exactly one of `command` and `url`.
+    public let command: String?
     public let args: [String]?
     public let env: [String: String]?
     public let installCommand: String?
+    public let url: String?
+    public let headers: [String: String]?
     public let repoUrl: String?
     public let enabled: Bool?
 
@@ -6010,6 +6024,8 @@ public struct CreateMcpServerInput: Codable, Hashable, Sendable {
         case args = "args"
         case env = "env"
         case installCommand = "installCommand"
+        case url = "url"
+        case headers = "headers"
         case repoUrl = "repoUrl"
         case enabled = "enabled"
     }
@@ -6017,10 +6033,12 @@ public struct CreateMcpServerInput: Codable, Hashable, Sendable {
     public init(
         name: String,
         owner: ResourceOwner? = nil,
-        command: String,
+        command: String? = nil,
         args: [String]? = nil,
         env: [String: String]? = nil,
         installCommand: String? = nil,
+        url: String? = nil,
+        headers: [String: String]? = nil,
         repoUrl: String? = nil,
         enabled: Bool? = nil
     ) {
@@ -6030,6 +6048,8 @@ public struct CreateMcpServerInput: Codable, Hashable, Sendable {
         self.args = args
         self.env = env
         self.installCommand = installCommand
+        self.url = url
+        self.headers = headers
         self.repoUrl = repoUrl
         self.enabled = enabled
     }
@@ -6041,6 +6061,8 @@ public struct UpdateMcpServerInput: Codable, Hashable, Sendable {
     public let args: [String]?
     public let env: [String: String]?
     public let installCommand: String?
+    public let url: String?
+    public let headers: [String: String]?
     public let enabled: Bool?
 
     private enum CodingKeys: String, CodingKey {
@@ -6049,6 +6071,8 @@ public struct UpdateMcpServerInput: Codable, Hashable, Sendable {
         case args = "args"
         case env = "env"
         case installCommand = "installCommand"
+        case url = "url"
+        case headers = "headers"
         case enabled = "enabled"
     }
 
@@ -6058,6 +6082,8 @@ public struct UpdateMcpServerInput: Codable, Hashable, Sendable {
         args: [String]? = nil,
         env: [String: String]? = nil,
         installCommand: String? = nil,
+        url: String? = nil,
+        headers: [String: String]? = nil,
         enabled: Bool? = nil
     ) {
         self.name = name
@@ -6065,6 +6091,8 @@ public struct UpdateMcpServerInput: Codable, Hashable, Sendable {
         self.args = args
         self.env = env
         self.installCommand = installCommand
+        self.url = url
+        self.headers = headers
         self.enabled = enabled
     }
 }

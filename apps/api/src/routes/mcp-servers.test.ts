@@ -25,6 +25,11 @@ vi.mock("../services/repo-service.js", () => ({
   getRepo: (...args: unknown[]) => mockGetRepo(...args),
 }));
 
+const mockLogAction = vi.fn().mockResolvedValue(undefined);
+vi.mock("../services/optio-action-service.js", () => ({
+  logAction: (...args: unknown[]) => mockLogAction(...args),
+}));
+
 import { mcpServerRoutes } from "./mcp-servers.js";
 
 // ─── Helpers ───
@@ -114,6 +119,46 @@ describe("POST /api/mcp-servers", () => {
 
     expect(res.statusCode).toBe(400);
   });
+
+  it("creates an HTTP MCP server", async () => {
+    mockCreateMcpServer.mockResolvedValue({ id: "mcp-2", name: "remote" });
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/mcp-servers",
+      payload: {
+        name: "remote",
+        url: "http://mcp-hindsight-handoff-remote-proxy.ai:8080/mcp",
+        headers: { Authorization: "Bearer ${{TOKEN}}" },
+      },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockCreateMcpServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "http://mcp-hindsight-handoff-remote-proxy.ai:8080/mcp",
+        headers: { Authorization: "Bearer ${{TOKEN}}" },
+      }),
+      "ws-1",
+    );
+  });
+
+  it.each([
+    ["both command and url", { command: "npx", url: "http://x/mcp" }],
+    ["a non-http url", { url: "ftp://x/mcp" }],
+    ["a malformed url", { url: "not a url" }],
+    ["stdio fields on an HTTP server", { url: "http://x/mcp", args: ["a"] }],
+    ["headers on a stdio server", { command: "npx", headers: { A: "b" } }],
+  ])("rejects %s", async (_label, extra) => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/mcp-servers",
+      payload: { name: "bad", ...extra },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(mockCreateMcpServer).not.toHaveBeenCalled();
+  });
 });
 
 describe("PATCH /api/mcp-servers/:id", () => {
@@ -135,6 +180,59 @@ describe("PATCH /api/mcp-servers/:id", () => {
     });
 
     expect(res.statusCode).toBe(200);
+  });
+
+  it("updates an HTTP server's url and headers", async () => {
+    mockGetMcpServer.mockResolvedValue({ id: "mcp-2", workspaceId: "ws-1", url: "http://a/mcp" });
+    mockUpdateMcpServer.mockResolvedValue({ id: "mcp-2" });
+
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/api/mcp-servers/mcp-2",
+      payload: { url: "https://b/mcp", headers: { A: "b" } },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(mockUpdateMcpServer).toHaveBeenCalledWith("mcp-2", {
+      url: "https://b/mcp",
+      headers: { A: "b" },
+    });
+  });
+
+  it("logs header and env names, never their values", async () => {
+    mockGetMcpServer.mockResolvedValue({ id: "mcp-2", workspaceId: "ws-1", url: "http://a/mcp" });
+    mockUpdateMcpServer.mockResolvedValue({ id: "mcp-2" });
+
+    await app.inject({
+      method: "PATCH",
+      url: "/api/mcp-servers/mcp-2",
+      payload: { headers: { Authorization: "Bearer s3cret" } },
+    });
+
+    const { params } = mockLogAction.mock.calls[0][0];
+    expect(JSON.stringify(params)).not.toContain("s3cret");
+    expect(params).toMatchObject({ mcpServerId: "mcp-2", headers: ["Authorization"] });
+  });
+
+  it.each([
+    [
+      "a url on a stdio server",
+      { id: "m", workspaceId: "ws-1", command: "npx" },
+      { url: "http://x/mcp" },
+    ],
+    [
+      "a command on an HTTP server",
+      { id: "m", workspaceId: "ws-1", url: "http://a/mcp" },
+      { command: "npx" },
+    ],
+    ["a non-http url", { id: "m", workspaceId: "ws-1", url: "http://a/mcp" }, { url: "file:///x" }],
+  ])("rejects %s", async (_label, existing, payload) => {
+    mockGetMcpServer.mockResolvedValue(existing);
+
+    const res = await app.inject({ method: "PATCH", url: "/api/mcp-servers/m", payload });
+
+    expect(res.statusCode).toBe(400);
+    expect(mockUpdateMcpServer).not.toHaveBeenCalled();
   });
 
   it("returns 404 for MCP server from another workspace", async () => {

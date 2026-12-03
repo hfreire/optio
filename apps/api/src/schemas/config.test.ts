@@ -95,6 +95,33 @@ describe("ManifestSchema", () => {
   });
 });
 
+describe("McpServer manifest transports", () => {
+  const mcp = (spec: unknown) =>
+    ManifestSchema.safeParse({
+      apiVersion: "optio/v1",
+      kind: "McpServer",
+      metadata: { name: "remote" },
+      spec,
+    }).success;
+
+  it("takes a stdio server or an HTTP server, not both and not neither", () => {
+    expect(mcp({ command: "npx" })).toBe(true);
+    expect(mcp({ url: "http://mcp.ai:8080/mcp" })).toBe(true);
+    expect(
+      mcp({ url: "https://x.test/mcp", headers: { Authorization: "Bearer ${{TOKEN}}" } }),
+    ).toBe(true);
+    expect(mcp({ command: "npx", url: "http://x/mcp" })).toBe(false);
+    expect(mcp({ url: "http://x/mcp", args: ["a"] })).toBe(false);
+    expect(mcp({ command: "npx", headers: { A: "b" } })).toBe(false);
+    expect(mcp({ enabled: true })).toBe(false);
+  });
+
+  it("takes only http and https URLs", () => {
+    expect(mcp({ url: "ftp://x/mcp" })).toBe(false);
+    expect(mcp({ url: "nope" })).toBe(false);
+  });
+});
+
 describe("manifestJsonSchema", () => {
   it("is a draft-07 schema that lists every kind", () => {
     const schema = manifestJsonSchema();

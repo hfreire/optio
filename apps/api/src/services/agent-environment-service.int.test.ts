@@ -510,3 +510,31 @@ describe("environmentOptions", () => {
     expect(mine.connections.map((c) => c.name)).toContain("mine");
   });
 });
+
+describe("buildAgentEnvironment with an HTTP MCP server", () => {
+  it("writes it natively for Claude Code and Codex, owner-only with headers, and installs nothing", async () => {
+    const ws = await insertWorkspace();
+    await createMcpServer({ name: "remote", url: "http://mcp.ai:8080/mcp" }, ws.id);
+    await createMcpServer(
+      { name: "authed", url: "https://x.test/mcp", headers: { Authorization: "Bearer t" } },
+      ws.id,
+    );
+    const base = { workspaceId: ws.id, ownerUserId: null, repoUrl: null, runId: "r-http-1" };
+
+    const claude = await build({ ...base, agentType: "claude-code" });
+    const file = (filesOf(claude) as { path: string; content: string; sensitive?: boolean }[]).find(
+      (f) => f.path === ".mcp.json",
+    )!;
+    expect(JSON.parse(file.content).mcpServers).toEqual({
+      remote: { type: "http", url: "http://mcp.ai:8080/mcp" },
+      authed: { type: "http", url: "https://x.test/mcp", headers: { Authorization: "Bearer t" } },
+    });
+    expect(file.sensitive).toBe(true);
+    expect(claude.OPTIO_MCP_INSTALL_COMMANDS).toBeUndefined();
+
+    const codex = await build({ ...base, agentType: "codex" });
+    const toml = filesOf(codex).find((f) => f.path.endsWith("/config.toml"))!;
+    expect(toml.content).toContain('url = "http://mcp.ai:8080/mcp"');
+    expect(toml.content).toContain("[mcp_servers.authed.http_headers]");
+  });
+});
