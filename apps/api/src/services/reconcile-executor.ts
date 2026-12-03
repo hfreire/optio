@@ -1,4 +1,5 @@
 import {
+  GitLabApiError,
   GitLabNotReadyError,
   classifyGitLabFailure,
   mergeStatusNeedsPerson,
@@ -41,8 +42,13 @@ import {
 } from "@optio/shared";
 import * as taskService from "./task-service.js";
 import { enqueueReconcile } from "./reconcile-queue.js";
+import { AUTO_SUBMIT_MAX_ATTEMPTS } from "./reconcile-snapshot.js";
 import { resetRunAttempt, stopPreviousAttempt } from "./run-log-service.js";
-import { classifyGitHubFailure, type GitHubFailure } from "./git-platform/github.js";
+import {
+  classifyGitHubFailure,
+  GitHubApiError,
+  type GitHubFailure,
+} from "./git-platform/github.js";
 import { ThreadActionsNotAppliedError } from "./pr-review-thread-actions.js";
 import { logger } from "../logger.js";
 
@@ -1022,7 +1028,8 @@ async function persistGithubCooldown(
   untilMs: number,
   opts: { incrementAttempts: boolean; errorMessage: string },
 ): Promise<void> {
-  const until = new Date(untilMs);
+  // A raw sql param skips drizzle's column mapping, and postgres-js refuses a Date there.
+  const until = sql`${new Date(untilMs).toISOString()}::timestamptz`;
   if (kind === "repo") {
     const set: Record<string, unknown> = {
       reconcileBackoffUntil: sql`GREATEST(COALESCE(${tasks.reconcileBackoffUntil}, ${until}), ${until})`,
@@ -1142,13 +1149,34 @@ async function applySubmitReview(snapshot: WorldSnapshot): Promise<ExecuteOutcom
     const cooldown = await handleGithubWriteBlock(snapshot, blocked);
     if (cooldown) return cooldown;
     if (err instanceof ThreadActionsNotAppliedError) return backOffThreadActions(snapshot, err);
+    if (err instanceof GitHubApiError || err instanceof GitLabApiError) {
+      return backOffAutoSubmit(snapshot, err);
+    }
     const msg = err instanceof Error ? err.message : String(err);
     return { status: "error", reason: msg, error: err };
   }
 }
 
-const THREAD_ACTIONS_BACKOFF_BASE_MS = 30_000;
-const THREAD_ACTIONS_MAX_ATTEMPTS = 5;
+const AUTO_SUBMIT_BACKOFF_BASE_MS = 30_000;
+
+/** A refused auto-submit waits longer each time; the snapshot stops auto-submitting at the limit. */
+async function backOffAutoSubmit(snapshot: WorldSnapshot, err: unknown): Promise<ExecuteOutcome> {
+  const run = snapshot.run;
+  const attempts = run.status.reconcileAttempts ?? 0;
+  const delayMs = AUTO_SUBMIT_BACKOFF_BASE_MS * 2 ** attempts;
+  const msg = err instanceof Error ? err.message : String(err);
+  await persistGithubCooldown("pr-review", run.ref.id, Date.now() + delayMs, {
+    incrementAttempts: true,
+    errorMessage: msg,
+  });
+  if (attempts + 1 >= AUTO_SUBMIT_MAX_ATTEMPTS) {
+    logger.warn({ prReviewId: run.ref.id, err }, "Auto-submit gave up; left for a person");
+    return { status: "applied", reason: "auto_submit_gave_up" };
+  }
+  logger.warn({ prReviewId: run.ref.id, err, delayMs }, "Auto-submit refused; backing off");
+  await enqueueReconcile(run.ref, { reason: "auto_submit_backoff", delayMs });
+  return { status: "applied", reason: "auto_submit_backoff" };
+}
 
 async function backOffThreadActions(
   snapshot: WorldSnapshot,
@@ -1156,12 +1184,12 @@ async function backOffThreadActions(
 ): Promise<ExecuteOutcome> {
   const run = snapshot.run;
   const attempts = run.status.reconcileAttempts ?? 0;
-  if (attempts >= THREAD_ACTIONS_MAX_ATTEMPTS) {
+  if (attempts + 1 >= AUTO_SUBMIT_MAX_ATTEMPTS) {
     const { parkThreadActionsForPerson } = await import("./pr-review-service.js");
     await parkThreadActionsForPerson(run.ref.id);
     return { status: "applied", reason: "thread_actions_gave_up" };
   }
-  const delayMs = THREAD_ACTIONS_BACKOFF_BASE_MS * 2 ** attempts;
+  const delayMs = AUTO_SUBMIT_BACKOFF_BASE_MS * 2 ** attempts;
   await persistGithubCooldown("pr-review", run.ref.id, Date.now() + delayMs, {
     incrementAttempts: true,
     errorMessage: err.message,
