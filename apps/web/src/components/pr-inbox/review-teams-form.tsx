@@ -4,13 +4,12 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { SectionCard } from "@/components/ui/section-card";
 import { Button } from "@/components/ui/button";
 
 type TeamsState = Awaited<ReturnType<typeof api.getPrInboxTeams>>;
 
-/** Settings → Notifications → Team review requests: opt in, per GitHub team. */
-export function ReviewTeamsSettings() {
+/** Opt in, per GitHub team, to treating a team's review request as asking you. */
+export function ReviewTeamsForm({ onSaved }: { onSaved: () => void }) {
   const [state, setState] = useState<TeamsState | null>(null);
   const [ticked, setTicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -33,6 +32,7 @@ export function ReviewTeamsSettings() {
       const res = await api.setPrInboxTeams({ teams: ticked });
       setTicked(res.selected);
       toast.success("Saved");
+      onSaved();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Couldn't save");
     } finally {
@@ -44,12 +44,13 @@ export function ReviewTeamsSettings() {
     setTicked((prev) => (prev.includes(slug) ? prev.filter((t) => t !== slug) : [...prev, slug]));
 
   return (
-    <SectionCard
-      label="Team review requests"
-      hint="Treat a review requested from a team as asking you"
-      summary={ticked.length ? `${ticked.length} selected` : "None"}
-      bodyClassName="p-4 space-y-3"
-    >
+    <div className="space-y-3">
+      <div>
+        <h2 className="text-sm font-medium text-text-heading">Team review requests</h2>
+        <p className="mt-0.5 text-xs text-text-muted">
+          A review requested from a ticked team counts as asking you.
+        </p>
+      </div>
       {state.unavailable ? (
         <p className="text-sm text-text-muted">{state.unavailable.message}</p>
       ) : state.teams.length === 0 ? (
@@ -78,6 +79,6 @@ export function ReviewTeamsSettings() {
           </Button>
         </>
       )}
-    </SectionCard>
+    </div>
   );
 }

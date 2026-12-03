@@ -10,6 +10,7 @@ import {
   Loader2,
   RefreshCw,
   UserRound,
+  UsersRound,
   X,
 } from "lucide-react";
 import type { PrInboxItem, PrInboxResponse } from "@optio/shared";
@@ -25,6 +26,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { RepoFilter, RowSkeleton } from "@/components/pr-browser";
 import { HandlesForm } from "./handles-form";
+import { ReviewTeamsForm } from "./review-teams-form";
 import {
   OctCodeReview,
   OctCommentDiscussion,
@@ -91,6 +93,7 @@ export function PrInbox() {
   const [repoId, setRepoId] = useState("");
   const [query, setQuery] = useState("");
   const [editingHandles, setEditingHandles] = useState(false);
+  const [editingTeams, setEditingTeams] = useState(false);
   const [, tick] = useState(0);
 
   const lensParam = PR_LENSES.find((l) => l.value === params.get("lens"))?.value ?? null;
@@ -198,6 +201,16 @@ export function PrInbox() {
             <Button
               variant="secondary"
               size="sm"
+              onClick={() => setEditingTeams((v) => !v)}
+              aria-expanded={editingTeams}
+              aria-label="Team review requests"
+            >
+              <UsersRound />
+              <span className="hidden sm:inline">Teams</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={refreshNow}
               disabled={refreshing}
               aria-label="Refresh"
@@ -244,6 +257,12 @@ export function PrInbox() {
               void load();
             }}
           />
+        </div>
+      )}
+
+      {editingTeams && (
+        <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <ReviewTeamsForm onSaved={() => void load()} />
         </div>
       )}
 
