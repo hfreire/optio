@@ -1,4 +1,12 @@
 import { commitTrailerHookSetup } from "./commit-trailers.js";
+import type { V1PersistentVolumeClaim } from "@kubernetes/client-node";
+import {
+  addLabels,
+  createIfMissing,
+  createOrPatch,
+  deleteIfExists,
+  listPvcNames,
+} from "./k8s-objects.js";
 import { agentNodePlacement } from "./agent-node-placement.js";
 import { dindPodFields } from "./dind-pod.js";
 import { withAgentOfflineEnv } from "./agent-offline-env.js";
@@ -7,7 +15,13 @@ import { eq, and, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { agentPods, tasks, interactiveSessions, prReviewRuns, workspaces } from "../db/schema.js";
 import * as podPool from "./agent-pod-pool.js";
-import { podIsolationKey, isolatedPodResource, type PodIsolation } from "./pod-isolation.js";
+import {
+  podIsolationKey,
+  isolatedPodResource,
+  REPO_LABEL,
+  repoLabel,
+  type PodIsolation,
+} from "./pod-isolation.js";
 import { getRuntime } from "./container-service.js";
 import type { ContainerHandle, ContainerSpec, RepoImageConfig } from "@optio/shared";
 import type { RunStartResult } from "@optio/container-runtime";
@@ -305,41 +319,31 @@ async function createRepoPod(
   let pvcReady = false;
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
   // PVCs only exist for the kubernetes runtime. In docker/fake mode the
-  // kubectl shell-out would target whatever cluster the local kubeconfig
+  // Kubernetes client would target whatever cluster the local kubeconfig
   // points at — creating real PVCs from dev/test runs.
   if (process.env.OPTIO_RUNTIME === "kubernetes") {
     try {
-      const { execFile } = await import("node:child_process");
-      const { promisify } = await import("node:util");
-      const execFileAsync = promisify(execFile);
-
-      // Check if PVC already exists
-      try {
-        await execFileAsync("kubectl", ["get", "pvc", pvcName, "-n", namespace]);
-        pvcReady = true;
-      } catch {
-        // PVC doesn't exist, create it
-        const pvcManifest = `apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ${pvcName}
-  namespace: ${namespace}
-  labels:
-    managed-by: optio
-    optio.type: home-pvc
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 5Gi`;
-        // Use bash -c with heredoc since execFile doesn't support stdin input
-        await execFileAsync("bash", [
-          "-c",
-          `echo '${pvcManifest}' | kubectl apply -f - -n ${namespace}`,
-        ]);
-        pvcReady = true;
-        logger.info({ pvcName }, "Created PVC for repo pod home directory");
-      }
+      const pvc = {
+        apiVersion: "v1",
+        kind: "PersistentVolumeClaim",
+        metadata: {
+          name: pvcName,
+          namespace,
+          labels: {
+            "managed-by": "optio",
+            "optio.type": "home-pvc",
+            [REPO_LABEL]: repoLabel(repoUrl, workspaceId),
+          },
+        },
+        spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "5Gi" } } },
+      } satisfies V1PersistentVolumeClaim;
+      const created = await createIfMissing(pvc);
+      pvcReady = true;
+      if (created) logger.info({ pvcName }, "Created PVC for repo pod home directory");
+      else
+        await addLabels(pvc, { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) }).catch((err) =>
+          logger.warn({ err, pvcName }, "Could not label the home PVC with its repo"),
+        );
     } catch (err) {
       logger.warn({ err, pvcName }, "Failed to create PVC, pod will use ephemeral storage");
     }
@@ -355,7 +359,13 @@ spec:
       await import("./shared-directory-service.js");
     const sharedDirs = await getSharedDirectoriesForRepo(repoUrl, workspaceId);
     if (sharedDirs.length > 0) {
-      cacheInfo = await ensureCachePvcForPod(repoUrl, instanceIndex, sharedDirs, isolationKey);
+      cacheInfo = await ensureCachePvcForPod(
+        repoUrl,
+        instanceIndex,
+        sharedDirs,
+        isolationKey,
+        workspaceId,
+      );
       if (cacheInfo) {
         await db
           .update(agentPods)
@@ -553,6 +563,32 @@ spec:
 }
 
 /**
+ * Gives claims a StatefulSet made before its templates carried REPO_LABEL that
+ * label, so repo deletion can find them. Best-effort: the pod works without it.
+ */
+async function labelUnlabelledClaims(
+  stsName: string,
+  repoUrl: string,
+  workspaceId: string | null | undefined,
+): Promise<void> {
+  const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
+  try {
+    const names = await listPvcNames(
+      namespace,
+      `app.kubernetes.io/instance=${stsName},!${REPO_LABEL}`,
+    );
+    for (const name of names) {
+      await addLabels(
+        { apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name, namespace } },
+        { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) },
+      );
+    }
+  } catch (err) {
+    logger.warn({ err, stsName }, "Could not label the StatefulSet's claims with their repo");
+  }
+}
+
+/**
  * Create a repo pod managed by a StatefulSet. Used when OPTIO_STATEFULSET_ENABLED=true.
  * The StatefulSet and headless Service are created on first use for a repo,
  * then scaled up for additional instances.
@@ -724,7 +760,13 @@ async function createRepoPodViaStatefulSet(
         await import("./shared-directory-service.js");
       const sharedDirs = await getSharedDirectoriesForRepo(repoUrl, workspaceId);
       if (sharedDirs.length > 0) {
-        cacheInfo = await ensureCachePvcForPod(repoUrl, instanceIndex, sharedDirs, isolationKey);
+        cacheInfo = await ensureCachePvcForPod(
+          repoUrl,
+          instanceIndex,
+          sharedDirs,
+          isolationKey,
+          workspaceId,
+        );
         if (cacheInfo) {
           await db
             .update(agentPods)
@@ -776,6 +818,7 @@ async function createRepoPodViaStatefulSet(
       spec,
       homePvcSize,
       homePvcStorageClass,
+      pvcLabels: { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) },
     });
 
     // Scale up if needed. A StatefulSet made again starts at one replica:
@@ -809,6 +852,7 @@ async function createRepoPodViaStatefulSet(
         .catch((err: unknown) => logger.warn({ err, podName }, "Could not record the pod's name"));
       throw waitErr;
     }
+    await labelUnlabelledClaims(stsName, repoUrl, workspaceId);
 
     // Read pod UID
     const rt = getRuntime();
@@ -1214,7 +1258,7 @@ export async function cleanupIdleRepoPods(): Promise<number> {
 
           // Clean up Envoy ConfigMap (one per StatefulSet)
           if (targetReplicas === 0) {
-            await deleteEnvoyConfigMap(`envoy-config-${stsName}`).catch(() => {});
+            await deleteEnvoyConfigMap(stsName).catch(() => {});
           }
         } catch (err) {
           logger.warn(
@@ -1291,14 +1335,7 @@ async function applyRestrictedNetworkPolicy(podName: string): Promise<void> {
     JSON.parse(process.env.OPTIO_AGENT_DENIED_EGRESS_CIDRS ?? "[]"),
   );
 
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execFileAsync = promisify(execFile);
-  const manifestJson = JSON.stringify(manifest);
-  await execFileAsync("bash", [
-    "-c",
-    `echo ${JSON.stringify(manifestJson)} | kubectl apply -f - -n ${namespace}`,
-  ]);
+  await createOrPatch(manifest);
   logger.info({ policyName, podName }, "Applied restricted egress NetworkPolicy");
 }
 
@@ -1310,17 +1347,11 @@ export async function deleteNetworkPolicy(podName: string): Promise<void> {
   const policyName = `optio-egress-${podName}`;
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    await execFileAsync("kubectl", [
-      "delete",
-      "networkpolicy",
-      policyName,
-      "-n",
-      namespace,
-      "--ignore-not-found",
-    ]);
+    await deleteIfExists({
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: policyName, namespace },
+    });
     logger.info({ policyName, podName }, "Deleted NetworkPolicy");
   } catch (err) {
     logger.warn({ err, policyName }, "Failed to delete NetworkPolicy");
@@ -1349,15 +1380,9 @@ async function createEnvoyConfigMap(name: string, envoyYaml: string): Promise<vo
     },
   };
 
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execFileAsync = promisify(execFile);
-  const manifestJson = JSON.stringify(manifest);
-  await execFileAsync("bash", [
-    "-c",
-    `echo ${JSON.stringify(manifestJson)} | kubectl apply -f - -n ${namespace}`,
-  ]);
-  logger.info({ configMapName: name }, "Created Envoy ConfigMap");
+  // The Role cannot update ConfigMaps; an existing one is kept as it is.
+  if (await createIfMissing(manifest))
+    logger.info({ configMapName: name }, "Created Envoy ConfigMap");
 }
 
 /**
@@ -1368,17 +1393,11 @@ export async function deleteEnvoyConfigMap(podName: string): Promise<void> {
   const configMapName = `envoy-config-${podName}`;
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    await execFileAsync("kubectl", [
-      "delete",
-      "configmap",
-      configMapName,
-      "-n",
-      namespace,
-      "--ignore-not-found",
-    ]);
+    await deleteIfExists({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: configMapName, namespace },
+    });
     logger.info({ configMapName, podName }, "Deleted Envoy ConfigMap");
   } catch (err) {
     logger.warn({ err, configMapName }, "Failed to delete Envoy ConfigMap");

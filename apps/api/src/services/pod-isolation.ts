@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeRepoUrl } from "@optio/shared";
 
 /** Immutable execution boundary. A worktree is not a sandbox: processes,
  * credentials, home directories and caches in one pod are mutually readable.
@@ -38,6 +39,20 @@ export function isolatedPodResource(
     .digest("hex")
     .slice(0, 24);
   return `${prefix}-${digest}`;
+}
+
+/** Label key naming the workspace repo a PVC belongs to; PVC names are hashed, so cleanup finds them by this. */
+export const REPO_LABEL = "optio.repo";
+
+/**
+ * The REPO_LABEL value for a repo, the same for every spelling of its URL.
+ * Workspaces register the same URL separately, so the workspace is part of it.
+ */
+export function repoLabel(repoUrl: string, workspaceId: string | null | undefined): string {
+  return createHash("sha256")
+    .update(JSON.stringify([normalizeRepoUrl(repoUrl), workspaceId ?? null]))
+    .digest("hex")
+    .slice(0, 24);
 }
 
 /** Configuration changes that remove access must not reuse files from a broader run. */

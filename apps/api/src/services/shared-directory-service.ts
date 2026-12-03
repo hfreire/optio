@@ -1,10 +1,14 @@
-import { isolatedPodResource } from "./pod-isolation.js";
+import { isolatedPodResource, REPO_LABEL, repoLabel } from "./pod-isolation.js";
 import { eq, and } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { repoSharedDirectories, repos } from "../db/schema.js";
 import { listPods } from "./agent-pod-pool.js";
 import { logger } from "../logger.js";
 import { MAX_CACHE_SIZE_PER_DIR_GI, MAX_CACHE_SIZE_TOTAL_GI } from "@optio/shared";
+import type { ContainerHandle } from "@optio/shared";
+import type { V1PersistentVolumeClaim } from "@kubernetes/client-node";
+import { getRuntime } from "./container-service.js";
+import { addLabels, createIfMissing, deleteIfExists, listPvcNames } from "./k8s-objects.js";
 
 export type SharedDirectory = typeof repoSharedDirectories.$inferSelect;
 
@@ -220,6 +224,7 @@ export async function ensureCachePvcForPod(
   instanceIndex: number,
   sharedDirs: SharedDirectory[],
   isolationKey?: string,
+  workspaceId?: string | null,
 ): Promise<{
   pvcName: string;
   volumeMounts: Array<{ mountPath: string; subPath: string }>;
@@ -231,36 +236,30 @@ export async function ensureCachePvcForPod(
   const storageClass = process.env.OPTIO_CACHE_STORAGE_CLASS || undefined;
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
-
-    // Check if PVC already exists
-    try {
-      await execFileAsync("kubectl", ["get", "pvc", pvcName, "-n", namespace]);
-    } catch {
-      // PVC doesn't exist, create it
-      const storageClassLine = storageClass ? `\n  storageClassName: ${storageClass}` : "";
-      const pvcManifest = `apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ${pvcName}
-  namespace: ${namespace}
-  labels:
-    managed-by: optio
-    optio.type: cache-pvc
-spec:
-  accessModes: [ReadWriteOnce]${storageClassLine}
-  resources:
-    requests:
-      storage: ${totalSizeGi}Gi`;
-
-      await execFileAsync("bash", [
-        "-c",
-        `echo '${pvcManifest}' | kubectl apply -f - -n ${namespace}`,
-      ]);
+    const pvc = {
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: {
+        name: pvcName,
+        namespace: process.env.OPTIO_NAMESPACE ?? "optio",
+        labels: {
+          "managed-by": "optio",
+          "optio.type": "cache-pvc",
+          [REPO_LABEL]: repoLabel(repoUrl, workspaceId),
+        },
+      },
+      spec: {
+        accessModes: ["ReadWriteOnce"],
+        ...(storageClass ? { storageClassName: storageClass } : {}),
+        resources: { requests: { storage: `${totalSizeGi}Gi` } },
+      },
+    } satisfies V1PersistentVolumeClaim;
+    if (await createIfMissing(pvc)) {
       logger.info({ pvcName, totalSizeGi }, "Created cache PVC for repo pod");
+    } else {
+      await addLabels(pvc, { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) }).catch((err) =>
+        logger.warn({ err, pvcName }, "Could not label the cache PVC with its repo"),
+      );
     }
   } catch (err) {
     logger.warn({ err, pvcName }, "Failed to create cache PVC");
@@ -276,6 +275,53 @@ spec:
   return { pvcName, volumeMounts };
 }
 
+/** How long a shared-directory command may run before its session is closed. */
+export const POD_COMMAND_TIMEOUT_MS = 120_000;
+
+/** A command run in a repo pod exited non-zero, or never ran. */
+export class PodCommandError extends Error {
+  constructor(
+    readonly podName: string,
+    readonly exitCode: number | null,
+  ) {
+    super(
+      exitCode === null
+        ? `Command did not run in pod ${podName}`
+        : `Command exited ${exitCode} in pod ${podName}`,
+    );
+    this.name = "PodCommandError";
+  }
+}
+
+const EXIT_MARKER = /\noptio-exit:(\d+)\n$/;
+
+/**
+ * Runs `sh -c script` with args as $1.. in the pod and returns its stdout.
+ * The runtime's exec reports no exit status, so the script prints its own.
+ */
+async function runInPod(handle: ContainerHandle, script: string, args: string[]): Promise<string> {
+  const session = await getRuntime().exec(
+    handle,
+    ["sh", "-c", `${script}; printf '\\noptio-exit:%s\\n' "$?"`, "sh", ...args],
+    { tty: false },
+  );
+  // A dropped exec connection never ends stdout; closing the session does.
+  const timer = setTimeout(() => session.close(), POD_COMMAND_TIMEOUT_MS);
+  let out = "";
+  try {
+    for await (const chunk of session.stdout as AsyncIterable<Buffer | string>) {
+      out += chunk.toString();
+    }
+  } finally {
+    clearTimeout(timer);
+    session.close();
+  }
+  const exit = EXIT_MARKER.exec(out);
+  if (!exit) throw new PodCommandError(handle.name, null);
+  if (exit[1] !== "0") throw new PodCommandError(handle.name, Number(exit[1]));
+  return out.slice(0, exit.index);
+}
+
 /**
  * Clear the contents of a shared directory across all ready pods for a repo.
  */
@@ -289,21 +335,11 @@ export async function clearSharedDirectory(dir: SharedDirectory, repoUrl: string
   for (const pod of pods) {
     if (!pod.podName) continue;
     try {
-      const { execFile } = await import("node:child_process");
-      const { promisify } = await import("node:util");
-      const execFileAsync = promisify(execFile);
-      const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
-
-      await execFileAsync("kubectl", [
-        "exec",
-        pod.podName,
-        "-n",
-        namespace,
-        "--",
-        "sh",
-        "-c",
-        `rm -rf ${mountPath}/* ${mountPath}/.[!.]* ${mountPath}/..?* 2>/dev/null || true`,
-      ]);
+      await runInPod(
+        { id: pod.podId ?? pod.podName, name: pod.podName },
+        'rm -rf "$1"/* "$1"/.[!.]* "$1"/..?* 2>/dev/null || true',
+        [mountPath],
+      );
       logger.info(
         { podName: pod.podName, mountPath, dirName: dir.name },
         "Cleared shared directory",
@@ -339,23 +375,12 @@ export async function getSharedDirectoryUsage(
   const mountPath = getMountPath(dir.mountLocation, dir.mountSubPath);
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
-
-    const { stdout } = await execFileAsync("kubectl", [
-      "exec",
-      pod.podName,
-      "-n",
-      namespace,
-      "--",
-      "du",
-      "-sh",
-      mountPath,
-    ]);
-
-    return stdout.split("\t")[0]?.trim() ?? null;
+    const stdout = await runInPod(
+      { id: pod.podId ?? pod.podName, name: pod.podName },
+      'du -sh -- "$1"',
+      [mountPath],
+    );
+    return stdout.split("\t")[0]?.trim() || null;
   } catch {
     return null;
   }
@@ -364,43 +389,25 @@ export async function getSharedDirectoryUsage(
 /**
  * Clean up all cache PVCs for a repo URL.
  */
-export async function cleanupCachePvcsForRepo(repoUrl: string): Promise<void> {
-  const slug = repoUrl.replace(/[^a-zA-Z0-9]/g, "-").slice(0, 40);
-  const pvcPrefix = `optio-cache-${slug}`;
+export async function cleanupCachePvcsForRepo(
+  repoUrl: string,
+  workspaceId: string | null,
+): Promise<void> {
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-
-    // List PVCs matching the prefix
-    const { stdout } = await execFileAsync("kubectl", [
-      "get",
-      "pvc",
-      "-n",
+    const pvcNames = await listPvcNames(
       namespace,
-      "-o",
-      "jsonpath={.items[*].metadata.name}",
-      "-l",
-      "optio.type=cache-pvc",
-    ]);
-
-    const pvcNames = stdout
-      .trim()
-      .split(/\s+/)
-      .filter((n: string) => n.startsWith(pvcPrefix));
+      `${REPO_LABEL}=${repoLabel(repoUrl, workspaceId)},optio.type=cache-pvc`,
+    );
 
     for (const name of pvcNames) {
       try {
-        await execFileAsync("kubectl", [
-          "delete",
-          "pvc",
-          name,
-          "-n",
-          namespace,
-          "--ignore-not-found",
-        ]);
+        await deleteIfExists({
+          apiVersion: "v1",
+          kind: "PersistentVolumeClaim",
+          metadata: { name, namespace },
+        });
         logger.info({ pvcName: name }, "Deleted cache PVC");
       } catch (err) {
         logger.warn({ err, pvcName: name }, "Failed to delete cache PVC");
@@ -412,45 +419,27 @@ export async function cleanupCachePvcsForRepo(repoUrl: string): Promise<void> {
 }
 
 /**
- * Clean up home PVCs for a repo URL (fixes pre-existing leak).
+ * Delete the home and workspace PVCs of a repo, found by REPO_LABEL.
  */
-export async function cleanupHomePvcsForRepo(repoUrl: string): Promise<void> {
-  const slug = repoUrl.replace(/[^a-zA-Z0-9]/g, "-").slice(0, 40);
-  const pvcPrefix = `optio-home-${slug}`;
+export async function cleanupHomePvcsForRepo(
+  repoUrl: string,
+  workspaceId: string | null,
+): Promise<void> {
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-
-    // List PVCs matching the prefix
-    const { stdout } = await execFileAsync("kubectl", [
-      "get",
-      "pvc",
-      "-n",
+    const pvcNames = await listPvcNames(
       namespace,
-      "-o",
-      "jsonpath={.items[*].metadata.name}",
-      "-l",
-      "optio.type=home-pvc",
-    ]);
-
-    const pvcNames = stdout
-      .trim()
-      .split(/\s+/)
-      .filter((n: string) => n.startsWith(pvcPrefix));
+      `${REPO_LABEL}=${repoLabel(repoUrl, workspaceId)},optio.type in (home-pvc,workspace-pvc)`,
+    );
 
     for (const name of pvcNames) {
       try {
-        await execFileAsync("kubectl", [
-          "delete",
-          "pvc",
-          name,
-          "-n",
-          namespace,
-          "--ignore-not-found",
-        ]);
+        await deleteIfExists({
+          apiVersion: "v1",
+          kind: "PersistentVolumeClaim",
+          metadata: { name, namespace },
+        });
         logger.info({ pvcName: name }, "Deleted home PVC");
       } catch (err) {
         logger.warn({ err, pvcName: name }, "Failed to delete home PVC");

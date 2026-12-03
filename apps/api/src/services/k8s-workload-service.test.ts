@@ -121,6 +121,24 @@ describe("service account token", () => {
   });
 });
 
+describe("volume claim templates", () => {
+  it("puts the given labels on the home and workspace claims", () => {
+    const manager = Object.create(K8sWorkloadManager.prototype) as {
+      buildVolumeClaimTemplates: (
+        size?: string,
+        storageClass?: string,
+        labels?: Record<string, string>,
+      ) => Array<{ metadata: { name: string; labels: Record<string, string> } }>;
+    };
+    const claims = manager.buildVolumeClaimTemplates(undefined, undefined, { "optio.repo": "abc" });
+
+    expect(claims.map((c) => [c.metadata.name, c.metadata.labels])).toEqual([
+      ["home", { "managed-by": "optio", "optio.type": "home-pvc", "optio.repo": "abc" }],
+      ["workspace", { "managed-by": "optio", "optio.type": "workspace-pvc", "optio.repo": "abc" }],
+    ]);
+  });
+});
+
 describe("statefulSetGone (issue #835)", () => {
   function managerReading(read: () => Promise<unknown>) {
     const manager = Object.create(K8sWorkloadManager.prototype) as K8sWorkloadManager;
