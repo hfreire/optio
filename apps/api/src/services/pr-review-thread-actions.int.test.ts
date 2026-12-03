@@ -427,6 +427,34 @@ describe("parkThreadActionsForPerson", () => {
 });
 
 describe("submitReview body", () => {
+  const bodyOf = () =>
+    (
+      vi.mocked(platform.submitReview).mock.calls.at(-1) as unknown as [
+        unknown,
+        unknown,
+        { body: string },
+      ]
+    )[2].body;
+
+  it("never names the tool when the summary is empty", async () => {
+    const withComment = await insertReview({
+      summary: "",
+      fileComments: [{ path: "a.ts", line: 1, body: "x" }],
+    });
+    await submitReview(withComment.id);
+    expect(bodyOf()).toBe("");
+
+    const changes = await insertReview({ summary: null, verdict: "request_changes" });
+    await submitReview(changes.id);
+    expect(bodyOf()).not.toMatch(/optio|claude|\bai\b/i);
+    expect(bodyOf()).not.toBe("");
+  });
+
+  it("posts the summary as written", async () => {
+    const review = await insertReview({ summary: "  Looks fine.  " });
+    await submitReview(review.id);
+    expect(bodyOf()).toBe("Looks fine.");
+  });
   it.each(["", "   "])("never posts an empty body for an approve (%j)", async (summary) => {
     const review = await insertReview({ summary, verdict: "approve" });
     await submitReview(review.id);
@@ -435,6 +463,7 @@ describe("submitReview body", () => {
       expect.anything(),
       expect.objectContaining({ event: "APPROVE", body: expect.stringMatching(/\S/) }),
     );
+    expect(bodyOf()).not.toMatch(/optio|claude|\bai\b/i);
   });
 });
 
