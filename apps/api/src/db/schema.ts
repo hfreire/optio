@@ -21,6 +21,8 @@ import { sql } from "drizzle-orm";
 import type {
   PrReviewThreadAction,
   PrReviewThreadProgress,
+  PrReviewThreadWatermarks,
+  PrReviewHeldThread,
   RemoteWorkspaceLaunch,
   RemoteWorkspaceProviderId,
 } from "@optio/shared";
@@ -1686,6 +1688,14 @@ export const prReviews = pgTable(
       .$type<number[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    threadWatermarks: jsonb("thread_watermarks")
+      .$type<PrReviewThreadWatermarks>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    heldThreads: jsonb("held_threads")
+      .$type<PrReviewHeldThread[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     origin: text("origin").notNull().default("manual"), // "manual" | "auto"
     userEngaged: boolean("user_engaged").notNull().default(false),
     autoSubmitted: boolean("auto_submitted").notNull().default(false),
@@ -1728,7 +1738,7 @@ export const prReviewRuns = pgTable(
     prReviewId: uuid("pr_review_id")
       .notNull()
       .references(() => prReviews.id, { onDelete: "cascade" }),
-    kind: text("kind").notNull().default("initial"), // "initial" | "rereview" | "chat"
+    kind: text("kind").notNull().default("initial"), // "initial" | "rereview" | "threads-only" | "chat"
     state: prReviewRunStateEnum("state").notNull().default("queued"),
     prompt: text("prompt"),
     sessionId: text("session_id"),
