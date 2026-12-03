@@ -43,8 +43,30 @@ vi.mock("../logger.js", () => ({
   },
 }));
 
+const k8sObjects = vi.hoisted(() => ({
+  createIfMissing: vi.fn(async () => true),
+  deleteIfExists: vi.fn(async () => undefined),
+  listPvcNames: vi.fn(async () => [] as string[]),
+}));
+vi.mock("./k8s-objects.js", () => k8sObjects);
+
+const podPool = vi.hoisted(() => ({ listPods: vi.fn(async () => [] as unknown[]) }));
+vi.mock("./agent-pod-pool.js", () => podPool);
+
+const runtime = vi.hoisted(() => ({ exec: vi.fn() }));
+vi.mock("./container-service.js", () => ({ getRuntime: () => runtime }));
+
+import { PassThrough, Readable } from "node:stream";
 import { db } from "../db/client.js";
+import { logger } from "../logger.js";
 import {
+  POD_COMMAND_TIMEOUT_MS,
+  PodCommandError,
+  cleanupCachePvcsForRepo,
+  cleanupHomePvcsForRepo,
+  clearSharedDirectory,
+  ensureCachePvcForPod,
+  getSharedDirectoryUsage,
   listSharedDirectories,
   createSharedDirectory,
   deleteSharedDirectory,
@@ -311,5 +333,140 @@ describe("shared-directory-service", () => {
       });
       expect(result).toContain("mount location");
     });
+  });
+});
+
+const REPO = "https://github.com/o/r";
+const dir = {
+  id: "d1",
+  name: "npm",
+  sizeGi: 2,
+  workspaceId: null,
+  mountLocation: "home",
+  mountSubPath: ".npm",
+} as never;
+const readyPod = { podName: "optio-repo-r-0", podId: "uid-1", state: "ready", workspaceId: null };
+
+const exited = (code: number) => `\noptio-exit:${code}\n`;
+
+function execPrints(stdout: string) {
+  const close = vi.fn();
+  runtime.exec.mockResolvedValueOnce({ stdout: Readable.from([stdout]), close });
+  return close;
+}
+
+describe("shared directory cluster operations", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.OPTIO_NAMESPACE = "optio";
+  });
+
+  it("creates a cache PVC sized for all shared directories", async () => {
+    const result = await ensureCachePvcForPod(REPO, 0, [
+      dir,
+      { ...(dir as object), name: "pip" } as never,
+    ]);
+    expect(k8sObjects.createIfMissing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "PersistentVolumeClaim",
+        metadata: expect.objectContaining({
+          name: result!.pvcName,
+          labels: { "managed-by": "optio", "optio.type": "cache-pvc" },
+        }),
+        spec: expect.objectContaining({ resources: { requests: { storage: "4Gi" } } }),
+      }),
+    );
+  });
+
+  it("returns null when the cache PVC cannot be created", async () => {
+    k8sObjects.createIfMissing.mockRejectedValueOnce(new Error("forbidden"));
+    expect(await ensureCachePvcForPod(REPO, 0, [dir])).toBeNull();
+  });
+
+  it("clears a directory without putting its path in a shell script", async () => {
+    podPool.listPods.mockResolvedValueOnce([readyPod]);
+    const close = execPrints(exited(0));
+    vi.mocked(db.update).mockReturnValue({
+      set: () => ({ where: vi.fn().mockResolvedValue(undefined) }),
+    } as never);
+
+    await clearSharedDirectory(dir, REPO);
+
+    const [handle, cmd] = runtime.exec.mock.calls[0];
+    expect(handle).toEqual({ id: "uid-1", name: "optio-repo-r-0" });
+    expect(cmd.slice(0, 2)).toEqual(["sh", "-c"]);
+    expect(cmd[2]).not.toContain(".npm");
+    expect(cmd.at(-1)).toBe(getMountPath("home", ".npm"));
+    expect(close).toHaveBeenCalled();
+    expect(vi.mocked(logger.info)).toHaveBeenCalledWith(
+      expect.anything(),
+      "Cleared shared directory",
+    );
+  });
+
+  it("reports a clear that never ran in the pod as failed", async () => {
+    podPool.listPods.mockResolvedValueOnce([readyPod]);
+    execPrints("");
+    vi.mocked(db.update).mockReturnValue({
+      set: () => ({ where: vi.fn().mockResolvedValue(undefined) }),
+    } as never);
+
+    await clearSharedDirectory(dir, REPO);
+
+    expect(vi.mocked(logger.info)).not.toHaveBeenCalled();
+    expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(PodCommandError) }),
+      "Failed to clear shared directory in pod",
+    );
+  });
+
+  it("gives up on a command whose connection never ends", async () => {
+    vi.useFakeTimers();
+    try {
+      podPool.listPods.mockResolvedValueOnce([readyPod]);
+      const stdout = new PassThrough();
+      runtime.exec.mockResolvedValueOnce({ stdout, close: () => stdout.end() });
+
+      const usage = getSharedDirectoryUsage(dir, REPO);
+      await vi.advanceTimersByTimeAsync(POD_COMMAND_TIMEOUT_MS);
+
+      expect(await usage).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a directory's disk usage", async () => {
+    podPool.listPods.mockResolvedValueOnce([readyPod]);
+    execPrints(`1.2G\t/home/agent/.npm\n${exited(0)}`);
+    expect(await getSharedDirectoryUsage(dir, REPO)).toBe("1.2G");
+    const cmd = runtime.exec.mock.calls[0][1];
+    expect(cmd[2]).not.toContain(".npm");
+    expect(cmd.at(-1)).toBe(getMountPath("home", ".npm"));
+  });
+
+  it("reports no usage when du fails", async () => {
+    podPool.listPods.mockResolvedValueOnce([readyPod]);
+    execPrints(`1.2G\t/home/agent/.npm\n${exited(1)}`);
+    expect(await getSharedDirectoryUsage(dir, REPO)).toBeNull();
+  });
+
+  it.each([
+    [cleanupCachePvcsForRepo, "optio.type=cache-pvc", "optio-cache-"],
+    [cleanupHomePvcsForRepo, "optio.type=home-pvc", "optio-home-"],
+  ])("deletes only the repo's labelled PVCs", async (cleanup, selector, prefix) => {
+    const mine = `${prefix}https---github-com-o-r-0`;
+    k8sObjects.listPvcNames.mockResolvedValueOnce([mine, `${prefix}https---github-com-x-y-0`]);
+
+    await cleanup(REPO);
+
+    expect(k8sObjects.listPvcNames).toHaveBeenCalledWith("optio", selector);
+    expect(k8sObjects.deleteIfExists).toHaveBeenCalledTimes(1);
+    expect(k8sObjects.deleteIfExists).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "PersistentVolumeClaim",
+        metadata: { name: mine, namespace: "optio" },
+      }),
+    );
   });
 });

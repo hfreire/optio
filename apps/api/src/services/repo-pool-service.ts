@@ -1,4 +1,6 @@
 import { commitTrailerHookSetup } from "./commit-trailers.js";
+import type { V1PersistentVolumeClaim } from "@kubernetes/client-node";
+import { createIfMissing, createOrPatch, deleteIfExists } from "./k8s-objects.js";
 import { agentNodePlacement } from "./agent-node-placement.js";
 import { dindPodFields } from "./dind-pod.js";
 import { withAgentOfflineEnv } from "./agent-offline-env.js";
@@ -305,41 +307,23 @@ async function createRepoPod(
   let pvcReady = false;
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
   // PVCs only exist for the kubernetes runtime. In docker/fake mode the
-  // kubectl shell-out would target whatever cluster the local kubeconfig
+  // Kubernetes client would target whatever cluster the local kubeconfig
   // points at — creating real PVCs from dev/test runs.
   if (process.env.OPTIO_RUNTIME === "kubernetes") {
     try {
-      const { execFile } = await import("node:child_process");
-      const { promisify } = await import("node:util");
-      const execFileAsync = promisify(execFile);
-
-      // Check if PVC already exists
-      try {
-        await execFileAsync("kubectl", ["get", "pvc", pvcName, "-n", namespace]);
-        pvcReady = true;
-      } catch {
-        // PVC doesn't exist, create it
-        const pvcManifest = `apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: ${pvcName}
-  namespace: ${namespace}
-  labels:
-    managed-by: optio
-    optio.type: home-pvc
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: 5Gi`;
-        // Use bash -c with heredoc since execFile doesn't support stdin input
-        await execFileAsync("bash", [
-          "-c",
-          `echo '${pvcManifest}' | kubectl apply -f - -n ${namespace}`,
-        ]);
-        pvcReady = true;
-        logger.info({ pvcName }, "Created PVC for repo pod home directory");
-      }
+      const pvc = {
+        apiVersion: "v1",
+        kind: "PersistentVolumeClaim",
+        metadata: {
+          name: pvcName,
+          namespace,
+          labels: { "managed-by": "optio", "optio.type": "home-pvc" },
+        },
+        spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "5Gi" } } },
+      } satisfies V1PersistentVolumeClaim;
+      const created = await createIfMissing(pvc);
+      pvcReady = true;
+      if (created) logger.info({ pvcName }, "Created PVC for repo pod home directory");
     } catch (err) {
       logger.warn({ err, pvcName }, "Failed to create PVC, pod will use ephemeral storage");
     }
@@ -1214,7 +1198,7 @@ export async function cleanupIdleRepoPods(): Promise<number> {
 
           // Clean up Envoy ConfigMap (one per StatefulSet)
           if (targetReplicas === 0) {
-            await deleteEnvoyConfigMap(`envoy-config-${stsName}`).catch(() => {});
+            await deleteEnvoyConfigMap(stsName).catch(() => {});
           }
         } catch (err) {
           logger.warn(
@@ -1291,14 +1275,7 @@ async function applyRestrictedNetworkPolicy(podName: string): Promise<void> {
     JSON.parse(process.env.OPTIO_AGENT_DENIED_EGRESS_CIDRS ?? "[]"),
   );
 
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execFileAsync = promisify(execFile);
-  const manifestJson = JSON.stringify(manifest);
-  await execFileAsync("bash", [
-    "-c",
-    `echo ${JSON.stringify(manifestJson)} | kubectl apply -f - -n ${namespace}`,
-  ]);
+  await createOrPatch(manifest);
   logger.info({ policyName, podName }, "Applied restricted egress NetworkPolicy");
 }
 
@@ -1310,17 +1287,11 @@ export async function deleteNetworkPolicy(podName: string): Promise<void> {
   const policyName = `optio-egress-${podName}`;
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    await execFileAsync("kubectl", [
-      "delete",
-      "networkpolicy",
-      policyName,
-      "-n",
-      namespace,
-      "--ignore-not-found",
-    ]);
+    await deleteIfExists({
+      apiVersion: "networking.k8s.io/v1",
+      kind: "NetworkPolicy",
+      metadata: { name: policyName, namespace },
+    });
     logger.info({ policyName, podName }, "Deleted NetworkPolicy");
   } catch (err) {
     logger.warn({ err, policyName }, "Failed to delete NetworkPolicy");
@@ -1349,15 +1320,9 @@ async function createEnvoyConfigMap(name: string, envoyYaml: string): Promise<vo
     },
   };
 
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execFileAsync = promisify(execFile);
-  const manifestJson = JSON.stringify(manifest);
-  await execFileAsync("bash", [
-    "-c",
-    `echo ${JSON.stringify(manifestJson)} | kubectl apply -f - -n ${namespace}`,
-  ]);
-  logger.info({ configMapName: name }, "Created Envoy ConfigMap");
+  // The Role cannot update ConfigMaps; an existing one is kept as it is.
+  if (await createIfMissing(manifest))
+    logger.info({ configMapName: name }, "Created Envoy ConfigMap");
 }
 
 /**
@@ -1368,17 +1333,11 @@ export async function deleteEnvoyConfigMap(podName: string): Promise<void> {
   const configMapName = `envoy-config-${podName}`;
 
   try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execFileAsync = promisify(execFile);
-    await execFileAsync("kubectl", [
-      "delete",
-      "configmap",
-      configMapName,
-      "-n",
-      namespace,
-      "--ignore-not-found",
-    ]);
+    await deleteIfExists({
+      apiVersion: "v1",
+      kind: "ConfigMap",
+      metadata: { name: configMapName, namespace },
+    });
     logger.info({ configMapName, podName }, "Deleted Envoy ConfigMap");
   } catch (err) {
     logger.warn({ err, configMapName }, "Failed to delete Envoy ConfigMap");
