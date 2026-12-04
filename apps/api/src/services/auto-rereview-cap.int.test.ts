@@ -35,7 +35,7 @@ vi.mock("./git-token-service.js", async (importOriginal) => ({
 
 const { buildWorldSnapshot } = await import("./reconcile-snapshot.js");
 const { executeAction } = await import("./reconcile-executor.js");
-const { launchPrReview, submitReview } = await import("./pr-review-service.js");
+const { launchPrReview, reReview, submitReview } = await import("./pr-review-service.js");
 const { countAutoRereviews } = await import("./auto-rereview-cap.js");
 
 const repoUrl = "https://github.com/o/cap";
@@ -60,6 +60,15 @@ async function reviewedPr(over: Partial<typeof prReviews.$inferInsert> = {}) {
     .insert(prReviewRuns)
     .values({ prReviewId: review.id, kind: "initial", state: "completed" });
   return review;
+}
+
+async function earlierAutoRereview(prReviewId: string) {
+  await db.insert(prReviewEvents).values({
+    prReviewId,
+    toState: "reviewing",
+    trigger: "auto_rereview",
+    createdAt: new Date(Date.now() - 60_000),
+  });
 }
 
 async function reconcilerLaunch(id: string, trigger: string) {
@@ -91,14 +100,15 @@ describe("countAutoRereviews", () => {
     expect(await countAutoRereviews(review.id)).toBe(1);
   });
 
-  it("does not count a re-review a person asked for", async () => {
+  it.each([
+    ["launch", () => launchPrReview({ prUrl, origin: "manual" })],
+    ["re-review", (id: string) => reReview(id)],
+    ["control intent", (id: string) => reconcilerLaunch(id, "user_rereview")],
+  ])("starts over when a person asks for a review by %s", async (_how, ask) => {
     const review = await reviewedPr();
-    await launchPrReview({ prUrl, origin: "manual" });
+    await earlierAutoRereview(review.id);
+    await ask(review.id);
     expect(await countAutoRereviews(review.id)).toBe(0);
-    await db.delete(prReviews);
-    const other = await reviewedPr();
-    await reconcilerLaunch(other.id, "user_rereview");
-    expect(await countAutoRereviews(other.id)).toBe(0);
   });
 
   it("does not count a follow-up on review threads", async () => {
@@ -113,16 +123,12 @@ describe("countAutoRereviews", () => {
   });
 
   it.each([
-    ["Optio", { unattended: true }, 1],
+    ["Optio", { unattended: true, automatic: true }, 1],
     ["a person", {}, 0],
+    ["a person through the controller", { unattended: true }, 0],
   ])("after %s posts the review", async (_who, opts, left) => {
     const review = await reviewedPr({ state: "ready", verdict: "comment", summary: "s" });
-    await db.insert(prReviewEvents).values({
-      prReviewId: review.id,
-      toState: "reviewing",
-      trigger: "auto_rereview",
-      createdAt: new Date(Date.now() - 60_000),
-    });
+    await earlierAutoRereview(review.id);
     await submitReview(review.id, undefined, opts);
     const [after] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
     expect(after.state).toBe("submitted");

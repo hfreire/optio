@@ -1131,7 +1131,10 @@ async function applyLaunchReviewRun(
     await enqueueReviewRun(prReviewId, action.runKind, {
       prompt: action.prompt,
       resumeSessionId: action.resumeSessionId,
-      automatic: snapshot.run.spec.origin === "auto" && action.trigger !== "user_rereview",
+      rereviewTrigger:
+        snapshot.run.spec.origin === "auto" && action.trigger !== "user_rereview"
+          ? "auto_rereview"
+          : "user_rereview",
     });
     return { status: "applied", reason: `launch_${action.runKind}` };
   } catch (err) {
@@ -1147,7 +1150,11 @@ async function applySubmitReview(snapshot: WorldSnapshot): Promise<ExecuteOutcom
   const prReviewId = snapshot.run.ref.id;
   const { submitReview } = await import("./pr-review-service.js");
   try {
-    await submitReview(prReviewId, undefined, { unattended: true, resolveThreads: true });
+    await submitReview(prReviewId, undefined, {
+      unattended: true,
+      resolveThreads: true,
+      automatic: true,
+    });
     return { status: "applied", reason: "auto_submitted" };
   } catch (err) {
     const blocked = err instanceof ThreadActionsNotAppliedError ? (err.cause ?? err) : err;
