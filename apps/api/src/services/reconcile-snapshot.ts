@@ -750,10 +750,13 @@ async function loadPrStatusForReview(
   if (!prData) return null;
 
   const [checkRuns, reviews] = await Promise.all([
-    platform.getCIChecks(ri, prData.headSha).catch(() => []),
+    platform.getCIChecks(ri, prData.headSha).catch((err) => {
+      logger.warn({ err, prUrl: row.prUrl }, "could not read the PR's checks");
+      return null;
+    }),
     readPrReviews(platform, ri, parsed.prNumber, prData),
   ]);
-  const checksStatus = determineCheckStatus(checkRuns);
+  const checksStatus = checkRuns ? determineCheckStatus(checkRuns) : "pending";
   const reviewResult = determineReviewStatus(reviews);
 
   const pr: PrStatus = {

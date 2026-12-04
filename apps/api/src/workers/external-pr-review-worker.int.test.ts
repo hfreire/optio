@@ -234,6 +234,22 @@ describe("thread follow-up trigger", () => {
   });
 });
 
+it.each([
+  ["a new PR", null, {}],
+  ["a push to a reviewed PR", {}, { headSha: "def" }],
+  ["a review waiting for CI", { state: "waiting_ci" }, {}],
+  ["an engaged review waiting for CI", { state: "waiting_ci", userEngaged: true }, {}],
+] as const)("%s isn't reviewed while its checks can't be read", async (_, review, pr) => {
+  prs = [openPr(pr)];
+  if (review) await submittedReview(review);
+  vi.mocked(platform.getCIChecks).mockRejectedValueOnce(new Error("GitHub is down"));
+  await sweepExternalPrs();
+  expect(launchPrReview).not.toHaveBeenCalled();
+
+  await sweepExternalPrs();
+  expect(launchPrReview).toHaveBeenCalledTimes(1);
+});
+
 describe("a push to a reviewed PR while its checks run", () => {
   beforeEach(() => {
     prs = [openPr({ headSha: "def" })];
