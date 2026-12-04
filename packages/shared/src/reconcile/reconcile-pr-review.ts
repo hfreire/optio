@@ -1,5 +1,11 @@
 import { PrReviewState } from "../types/pr-review.js";
-import type { PrReviewAction, PrReviewRunStatus, WorldSnapshot } from "./types.js";
+import type {
+  PrReviewAction,
+  PrReviewRunSpec,
+  PrReviewRunStatus,
+  PrStatus,
+  WorldSnapshot,
+} from "./types.js";
 import { readExecution } from "./attachment.js";
 
 /**
@@ -244,7 +250,8 @@ function decideReady(snapshot: WorldSnapshot): PrReviewAction {
       spec.origin === "auto" &&
       spec.autoReviewAllowed &&
       !spec.userEngaged &&
-      snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
+      snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews &&
+      !awaitsCi(spec, pr)
     ) {
       return {
         kind: "launchReviewRun",
@@ -276,7 +283,8 @@ function decideStale(snapshot: WorldSnapshot): PrReviewAction {
     spec.origin === "auto" &&
     spec.autoReviewAllowed &&
     !spec.userEngaged &&
-    snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
+    snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews &&
+    !awaitsCi(spec, snapshot.pr)
   ) {
     return {
       kind: "launchReviewRun",
@@ -304,6 +312,7 @@ function decideSubmitted(snapshot: WorldSnapshot): PrReviewAction {
       !spec.userEngaged &&
       snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
     ) {
+      if (awaitsCi(spec, pr)) return { kind: "noop", reason: "submitted_awaiting_ci" };
       return {
         kind: "launchReviewRun",
         runKind: "rereview",
@@ -322,6 +331,10 @@ function decideSubmitted(snapshot: WorldSnapshot): PrReviewAction {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+function awaitsCi(spec: PrReviewRunSpec, pr: PrStatus | null): boolean {
+  return spec.waitForCi && pr?.checksStatus === "pending";
+}
 
 function jitteredBackoff(attempts: number): number {
   const base = Math.min(30_000, 1_000 * 2 ** Math.min(attempts, 5));

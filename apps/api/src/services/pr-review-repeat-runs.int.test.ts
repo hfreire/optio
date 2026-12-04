@@ -112,6 +112,13 @@ describe("autoReviewAllowed", () => {
   });
 });
 
+it.each([true, false])("waitForCi follows the repo's setting: %s", async (waits) => {
+  await db.update(repos).set({ externalReviewWaitForCi: waits });
+  const review = await insertReview();
+  const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
+  expect(snapshot?.run.spec).toMatchObject({ waitForCi: waits });
+});
+
 describe("run kind", () => {
   it.each([
     ["completed", "rereview"],

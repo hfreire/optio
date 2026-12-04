@@ -3,7 +3,7 @@
  * thread Optio started, with no new push, launches a threads-only follow-up of
  * a submitted auto review, and only then.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { GitPlatform, PullRequest, ReviewThreadInfo } from "@optio/shared";
 import { db } from "../db/client.js";
@@ -231,6 +231,36 @@ describe("thread follow-up trigger", () => {
     expect(launchPrReview.mock.calls[0]).toEqual([
       expect.not.objectContaining({ runKind: "threads-only" }),
     ]);
+  });
+});
+
+describe("a push to a reviewed PR while its checks run", () => {
+  beforeEach(() => {
+    prs = [openPr({ headSha: "def" })];
+    vi.mocked(platform.getCIChecks).mockResolvedValueOnce([
+      { name: "build", status: "in_progress", conclusion: null },
+    ]);
+  });
+  afterEach(() => {
+    vi.mocked(platform.getCIChecks).mockReset().mockResolvedValue([]);
+  });
+
+  it("is re-reviewed once they finish", async () => {
+    await submittedReview();
+    await sweepExternalPrs();
+    expect(launchPrReview).not.toHaveBeenCalled();
+
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({ launchReason: "new_commits" }),
+    );
+  });
+
+  it("is re-reviewed right away when the repo doesn't wait for CI", async () => {
+    await db.update(repos).set({ externalReviewWaitForCi: false });
+    await submittedReview();
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledTimes(1);
   });
 });
 

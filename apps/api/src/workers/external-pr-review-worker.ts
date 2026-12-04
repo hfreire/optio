@@ -206,6 +206,10 @@ export async function sweepExternalPrs(): Promise<void> {
             if (pr.headSha && pr.headSha !== existing.headSha) {
               if (!(await passesReviewFilters(pr, filters))) continue;
               if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
+              if (repo.externalReviewWaitForCi) {
+                const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+                if (determineCheckStatus(checks) === "pending") continue;
+              }
               await launchPrReview({
                 launchReason: "new_commits",
                 prUrl: pr.url,
