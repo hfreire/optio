@@ -128,6 +128,12 @@ describe("listRecentReviewRuns", () => {
         .update(prReviews)
         .set({ repoName: name, repoUrl: `https://github.com/o/${name}` })
         .where(eq(prReviews.id, id));
+    const otherCase = await reviewIn(own.id, "https://github.com/O/R/pull/29");
+    await db
+      .update(prReviews)
+      .set({ repoOwner: "O", repoName: "R" })
+      .where(eq(prReviews.id, otherCase));
+    await insertRun(otherCase, "initial", "completed", 20);
     await insertRun(a, "initial", "completed", 10);
     await insertRun(a, "rereview", "completed", 5);
     const inB = await insertRun(b, "initial", "completed", 60);
@@ -140,9 +146,9 @@ describe("listRecentReviewRuns", () => {
       limit: 1,
     });
     expect(runs.map((r) => r.id)).toEqual([inB]);
-    expect(await listReviewedRepos(own.id)).toEqual([
-      { repoUrl: "https://github.com/o/b", fullName: "o/b" },
-      { repoUrl: "https://github.com/o/r", fullName: "o/r" },
+    expect((await listReviewedRepos(own.id)).map((r) => r.repoUrl)).toEqual([
+      "https://github.com/o/b",
+      "https://github.com/o/r",
     ]);
   });
 

@@ -52,9 +52,9 @@ describe("Pull request history", () => {
     const row = await screen.findByTestId("review-run");
     const title = within(row).getByRole("link", { name: "fix: retry uploads" });
     expect(title.getAttribute("href")).toBe("/reviews/rev-1");
-    expect(within(row).getByRole("link", { name: "Open #7 on GitHub" }).getAttribute("href")).toBe(
-      "https://github.com/acme/web/pull/7",
-    );
+    expect(
+      within(row).getByRole("link", { name: "Open pull request #7" }).getAttribute("href"),
+    ).toBe("https://github.com/acme/web/pull/7");
     for (const text of [
       "#7",
       "acme/web",
@@ -95,6 +95,16 @@ describe("Pull request history", () => {
     listRecentReviewRuns.mockResolvedValue({ repos: [], runs: [run({ prTitle: null })] });
     render(<ReviewHistoryPage />);
     expect(await screen.findByRole("link", { name: "Pull request #7" })).toBeTruthy();
+  });
+
+  it("links to a PR whose URL was saved without a scheme", async () => {
+    listRecentReviewRuns.mockResolvedValue({
+      repos: [],
+      runs: [run({ prUrl: "github.com/acme/web/pull/7" })],
+    });
+    render(<ReviewHistoryPage />);
+    const link = await screen.findByRole("link", { name: "Open pull request #7" });
+    expect(link.getAttribute("href")).toBe("https://github.com/acme/web/pull/7");
   });
 
   it("loads more when there may be older runs", async () => {

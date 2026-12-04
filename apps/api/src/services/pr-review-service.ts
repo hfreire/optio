@@ -739,9 +739,10 @@ export async function listRecentReviewRuns(input: {
 
 /** The repos `listRecentReviewRuns` has runs for. */
 export async function listReviewedRepos(workspaceId?: string | null) {
-  const fullName = sql<string>`${prReviews.repoOwner} || '/' || ${prReviews.repoName}`;
+  // repoUrl is lowercased; owner and name keep the case of the URL each review was launched with.
+  const fullName = sql<string>`min(${prReviews.repoOwner} || '/' || ${prReviews.repoName})`;
   return db
-    .selectDistinct({ repoUrl: prReviews.repoUrl, fullName })
+    .select({ repoUrl: prReviews.repoUrl, fullName })
     .from(prReviewRuns)
     .innerJoin(prReviews, eq(prReviewRuns.prReviewId, prReviews.id))
     .where(
@@ -750,7 +751,8 @@ export async function listReviewedRepos(workspaceId?: string | null) {
         workspaceId ? eq(prReviews.workspaceId, workspaceId) : undefined,
       ),
     )
-    .orderBy(fullName);
+    .groupBy(prReviews.repoUrl)
+    .orderBy(prReviews.repoUrl);
 }
 
 export async function getLatestRun(prReviewId: string): Promise<PrReviewRun | null> {

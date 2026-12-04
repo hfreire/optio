@@ -24,7 +24,13 @@ const KINDS: Record<string, string> = {
   "threads-only": "Thread follow-up",
 };
 
-const VERDICTS = {
+interface Verdict {
+  label: string;
+  icon: typeof OctCheck;
+  tone: string;
+}
+
+const VERDICTS: Record<string, Verdict | undefined> = {
   approve: {
     label: "Approved",
     icon: OctCheck,
@@ -126,10 +132,10 @@ export default function ReviewHistoryPage() {
 }
 
 function RunRow({ run }: { run: PrReviewRunSummary }) {
-  const verdict = VERDICTS[run.verdict as keyof typeof VERDICTS];
+  const verdict = run.verdict ? VERDICTS[run.verdict] : undefined;
   const running = run.state === "running";
   const when = running && run.lastActivityAt ? run.lastActivityAt : run.createdAt;
-  const host = run.prUrl.includes("/merge_requests/") ? "GitLab" : "GitHub";
+  const prHref = /^https?:/.test(run.prUrl) ? run.prUrl : `https://${run.prUrl}`;
   return (
     <div
       data-testid="review-run"
@@ -159,7 +165,10 @@ function RunRow({ run }: { run: PrReviewRunSummary }) {
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:contents">
-        <span title={run.errorMessage ?? undefined}>
+        <span
+          title={run.errorMessage ?? undefined}
+          className={cn(run.errorMessage && "relative z-10 md:justify-self-start")}
+        >
           {verdict ? (
             <span
               className={cn(
@@ -174,16 +183,16 @@ function RunRow({ run }: { run: PrReviewRunSummary }) {
             <StateBadge state={run.state} />
           )}
         </span>
-        <span className="tabular-nums md:text-right" title="Duration">
+        <span className="tabular-nums md:text-right">
           {run.startedAt && (running || run.completedAt)
             ? formatDuration(run.startedAt, run.completedAt ?? undefined)
             : null}
         </span>
-        <span className="tabular-nums md:text-right" title="Cost">
+        <span className="tabular-nums md:text-right">
           {run.costUsd ? `$${Number(run.costUsd).toFixed(2)}` : null}
         </span>
         <time
-          className="ml-auto text-right"
+          className="relative z-10 ml-auto text-right"
           dateTime={when}
           title={new Date(when).toLocaleString()}
           suppressHydrationWarning
@@ -193,12 +202,12 @@ function RunRow({ run }: { run: PrReviewRunSummary }) {
             : `Last activity ${formatRelativeTime(when)}`}
         </time>
         <a
-          href={run.prUrl}
+          href={prHref}
           target="_blank"
           rel="noopener noreferrer"
           className="relative z-10 rounded p-1 text-text-muted/60 hover:bg-bg-hover hover:text-text"
-          aria-label={`Open #${run.prNumber} on ${host}`}
-          title={`Open on ${host}`}
+          aria-label={`Open pull request #${run.prNumber}`}
+          title="Open pull request"
         >
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
