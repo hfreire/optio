@@ -121,6 +121,12 @@ describe("GET /api/pr-review-runs", () => {
     });
     expect(mockListReviewedRepos).toHaveBeenCalledWith("ws-1");
 
+    const longestTitle = await app.inject({
+      method: "GET",
+      url: `/api/pr-review-runs?search=${"a".repeat(256)}`,
+    });
+    expect(longestTitle.statusCode).toBe(200);
+
     const tooMany = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=501" });
     expect(tooMany.statusCode).toBe(400);
   });

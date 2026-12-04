@@ -161,7 +161,7 @@ const recentRunsQuerySchema = z
     repoUrl: z.string().optional().describe("Only runs for this repo"),
     search: z
       .string()
-      .max(200)
+      .max(300)
       .optional()
       .describe("Only runs whose PR title, number, repo or author contains this"),
   })
