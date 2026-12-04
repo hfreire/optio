@@ -4,11 +4,37 @@ import { mcpServers } from "../db/schema.js";
 import type { McpServerConfig } from "@optio/shared";
 import { mayUseDeploymentSecrets, retrieveSecret } from "./secret-service.js";
 import { usableBy, visibleOwner, type Actor } from "./ownership.js";
+import type { McpServerEntry } from "../utils/codex-config.js";
+
+export class InvalidMcpServerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidMcpServerError";
+  }
+}
+
+function stdioCommand(server: McpServerConfig): string {
+  if (!server.command) {
+    throw new InvalidMcpServerError(`MCP server ${server.name} has neither a command nor a url`);
+  }
+  return server.command;
+}
+
+function assertTransport(input: { command?: string; url?: string }): void {
+  if (Boolean(input.command) === Boolean(input.url)) {
+    throw new InvalidMcpServerError("An MCP server needs exactly one of command and url");
+  }
+}
 
 /**
  * MCP servers in a workspace. With `viewer`, only those they may see: the
  * organization's and their own (an admin sees every one) — services/ownership.ts.
  */
+/** What a list shows for a server: its URL, or its command line. */
+export function mcpServerDetail(s: Pick<McpServerConfig, "command" | "args" | "url">): string {
+  return s.url ?? [s.command, ...s.args].join(" ");
+}
+
 export async function listMcpServers(
   scope?: string,
   workspaceId?: string | null,
@@ -43,10 +69,12 @@ export async function getMcpServer(id: string): Promise<McpServerConfig | null> 
 export async function createMcpServer(
   input: {
     name: string;
-    command: string;
+    command?: string;
     args?: string[];
     env?: Record<string, string>;
     installCommand?: string;
+    url?: string;
+    headers?: Record<string, string>;
     repoUrl?: string;
     enabled?: boolean;
     /** Null = the organization's; set = one person's private server. */
@@ -54,6 +82,7 @@ export async function createMcpServer(
   },
   workspaceId?: string | null,
 ): Promise<McpServerConfig> {
+  assertTransport(input);
   const [row] = await db
     .insert(mcpServers)
     .values({
@@ -62,6 +91,8 @@ export async function createMcpServer(
       args: input.args ?? [],
       env: input.env ?? undefined,
       installCommand: input.installCommand ?? undefined,
+      url: input.url,
+      headers: input.headers,
       scope: input.repoUrl ?? "global",
       repoUrl: input.repoUrl ?? undefined,
       workspaceId: workspaceId ?? undefined,
@@ -80,6 +111,8 @@ export async function updateMcpServer(
     args?: string[];
     env?: Record<string, string> | null;
     installCommand?: string | null;
+    url?: string;
+    headers?: Record<string, string> | null;
     enabled?: boolean;
   },
 ): Promise<McpServerConfig> {
@@ -89,6 +122,8 @@ export async function updateMcpServer(
   if (input.args !== undefined) updates.args = input.args;
   if (input.env !== undefined) updates.env = input.env;
   if (input.installCommand !== undefined) updates.installCommand = input.installCommand;
+  if (input.url !== undefined) updates.url = input.url;
+  if (input.headers !== undefined) updates.headers = input.headers;
   if (input.enabled !== undefined) updates.enabled = input.enabled;
 
   const [row] = await db.update(mcpServers).set(updates).where(eq(mcpServers.id, id)).returning();
@@ -206,24 +241,31 @@ export async function resolveSecretRefs(
 
 /**
  * Build the .mcp.json file content from a list of MCP server configs.
- * Resolves secret references in env vars.
+ * Resolves secret references in env vars and headers.
  */
 export async function buildMcpJsonContent(
   servers: McpServerConfig[],
   repoUrl: string,
   ctx?: McpSecretContext,
 ): Promise<string> {
-  const mcpConfig: Record<
-    string,
-    { command: string; args: string[]; env?: Record<string, string> }
-  > = {};
+  const mcpConfig: Record<string, McpServerEntry & { type?: "http" }> = {};
 
   for (const server of servers) {
     const serverCtx: McpSecretContext = { ...ctx, definedIn: server.workspaceId ?? null };
+    if (server.url) {
+      mcpConfig[server.name] = {
+        type: "http",
+        url: server.url,
+        ...(server.headers && Object.keys(server.headers).length > 0
+          ? { headers: await resolveSecretRefs(server.headers, repoUrl, serverCtx) }
+          : {}),
+      };
+      continue;
+    }
     // Resolve secret refs in args
     const resolvedArgs: string[] = [];
     const secretRefPattern = /\$\{\{([^}]+)\}\}/g;
-    for (const arg of server.args) {
+    for (const arg of server.args ?? []) {
       let resolvedArg = arg;
       const matches = [...arg.matchAll(secretRefPattern)];
       for (const match of matches) {
@@ -239,7 +281,7 @@ export async function buildMcpJsonContent(
     }
 
     const entry: { command: string; args: string[]; env?: Record<string, string> } = {
-      command: server.command,
+      command: stdioCommand(server),
       args: resolvedArgs,
     };
 
@@ -261,6 +303,8 @@ function mapRow(row: typeof mcpServers.$inferSelect): McpServerConfig {
     args: row.args ?? [],
     env: row.env,
     installCommand: row.installCommand,
+    url: row.url,
+    headers: row.headers,
     scope: row.scope,
     repoUrl: row.repoUrl,
     workspaceId: row.workspaceId,

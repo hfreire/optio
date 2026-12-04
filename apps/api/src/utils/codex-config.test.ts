@@ -34,6 +34,27 @@ describe("codexMcpConfigToml", () => {
     );
   });
 
+  it("renders an HTTP server as a url with an http_headers table", () => {
+    expect(
+      codexMcpConfigToml({
+        remote: { url: "http://mcp.ai:8080/mcp" },
+        authed: { url: "https://x.test/mcp", headers: { Authorization: "Bearer t" } },
+      }),
+    ).toBe(
+      [
+        "[mcp_servers.remote]",
+        'url = "http://mcp.ai:8080/mcp"',
+        "",
+        "[mcp_servers.authed]",
+        'url = "https://x.test/mcp"',
+        "",
+        "[mcp_servers.authed.http_headers]",
+        'Authorization = "Bearer t"',
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("quotes names and values TOML would otherwise misread", () => {
     expect(tomlKey("my server")).toBe('"my server"');
     expect(tomlKey("my-server_1")).toBe("my-server_1");

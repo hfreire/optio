@@ -1387,10 +1387,13 @@ export const mcpServers = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     name: text("name").notNull(),
-    command: text("command").notNull(),
+    // Exactly one of command (stdio) and url (HTTP) is set: mcp_servers_transport_check.
+    command: text("command"),
     args: jsonb("args").$type<string[]>().notNull().default([]),
     env: jsonb("env").$type<Record<string, string>>(),
     installCommand: text("install_command"),
+    url: text("url"),
+    headers: jsonb("headers").$type<Record<string, string>>(),
     scope: text("scope").notNull().default("global"), // "global" or repo URL
     repoUrl: text("repo_url"), // null = global, set = repo-scoped
     workspaceId: uuid("workspace_id"),
@@ -1404,6 +1407,10 @@ export const mcpServers = pgTable(
     index("mcp_servers_scope_idx").on(table.scope),
     index("mcp_servers_repo_url_idx").on(table.repoUrl),
     index("mcp_servers_owner_user_id_idx").on(table.ownerUserId),
+    check(
+      "mcp_servers_transport_check",
+      sql`(${table.command} IS NOT NULL) <> (${table.url} IS NOT NULL)`,
+    ),
   ],
 );
 

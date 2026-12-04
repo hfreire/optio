@@ -4,10 +4,15 @@ import type { ManagedBy } from "./config.js";
 export interface McpServerConfig {
   id: string;
   name: string;
-  command: string;
+  /** Stdio server: the executable. Exactly one of `command` and `url` is set. */
+  command?: string | null;
   args: string[];
   env?: Record<string, string> | null;
   installCommand?: string | null;
+  /** Remote streamable-HTTP server: an `http:` or `https:` URL. */
+  url?: string | null;
+  /** Request headers of an HTTP server; values may be `${{SECRET_NAME}}` references. */
+  headers?: Record<string, string> | null;
   scope: string; // "global" or repo URL
   repoUrl?: string | null;
   workspaceId?: string | null;
@@ -29,10 +34,13 @@ export interface CreateMcpServerInput {
   name: string;
   /** `me` makes it the caller's private server; the organization's (default) need an admin. */
   owner?: ResourceOwner;
-  command: string;
+  /** Stdio: `command`, `args`, `env`, `installCommand`. HTTP: `url`, `headers`. Exactly one of `command` and `url`. */
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
   installCommand?: string;
+  url?: string;
+  headers?: Record<string, string>;
   repoUrl?: string;
   enabled?: boolean;
 }
@@ -43,6 +51,8 @@ export interface UpdateMcpServerInput {
   args?: string[];
   env?: Record<string, string> | null;
   installCommand?: string | null;
+  url?: string;
+  headers?: Record<string, string> | null;
   enabled?: boolean;
 }
 

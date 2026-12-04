@@ -21,6 +21,7 @@ import {
   type WorkManifest,
 } from "@optio/shared";
 import { refineFeature } from "../services/feature-guard.js";
+import { checkTransport, mcpHeadersSchema, mcpUrlSchema } from "./mcp-server.js";
 
 const name = z
   .string()
@@ -296,14 +297,17 @@ const RepoManifestSchema = z.object({ ...base("Repo"), spec: RepoSpecSchema }).s
 
 const McpServerSpecSchema = z
   .object({
-    command: z.string().min(1),
+    command: z.string().min(1).optional().describe("Stdio server; or set `url` instead"),
     args: z.array(z.string()).optional(),
     env: z.record(z.string()).optional().describe("Values may be `${{SECRET_NAME}}` references"),
     installCommand: z.string().nullable().optional(),
+    url: mcpUrlSchema.optional().describe("HTTP server: its streamable-HTTP endpoint"),
+    headers: mcpHeadersSchema.optional(),
     repo: repoUrl.nullable().optional().describe("Scope it to one repo; absent = the workspace"),
     enabled: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => checkTransport(value, ctx, { requireOne: true }));
 
 const McpServerManifestSchema = z
   .object({ ...base("McpServer"), spec: McpServerSpecSchema })
