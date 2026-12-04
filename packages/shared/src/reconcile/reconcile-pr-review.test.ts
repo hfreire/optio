@@ -163,9 +163,12 @@ describe("reconcilePrReview — a PR the repo's review filters exclude", () => {
     expect(reconcilePrReview(world(state, excluded))).toMatchObject({ kind: "noop" });
   });
 
-  it("still reviews a manual launch once CI finishes", () => {
-    expect(
-      reconcilePrReview(world(PrReviewState.WAITING_CI, { ...excluded, origin: "manual" })),
-    ).toMatchObject({ kind: "launchReviewRun" });
-  });
+  it.each([{ origin: "manual" as const }, { userEngaged: true }])(
+    "still reviews once CI finishes when a person is involved: %o",
+    (person) => {
+      expect(
+        reconcilePrReview(world(PrReviewState.WAITING_CI, { ...excluded, ...person })),
+      ).toMatchObject({ kind: "launchReviewRun" });
+    },
+  );
 });

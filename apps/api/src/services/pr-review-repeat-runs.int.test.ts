@@ -1,8 +1,9 @@
 /** Repeat reviews of one PR: the repo's filters apply, and each run is labelled as a repeat. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { prReviewRuns, prReviews, repos } from "../db/schema.js";
-import { insertRepo } from "../test-utils/integration/fixtures.js";
+import { insertRepo, insertWorkspace } from "../test-utils/integration/fixtures.js";
 
 const getPullRequest = vi.fn();
 vi.mock("./git-token-service.js", async (importOriginal) => ({
@@ -75,6 +76,32 @@ describe("autoReviewAllowed", () => {
     const review = await insertReview();
     const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
     expect(snapshot?.run.spec).toMatchObject({ autoReviewAllowed: allowed });
+  });
+
+  it("uses the filters of the review's own workspace", async () => {
+    const open = await insertWorkspace();
+    const strict = await insertWorkspace();
+    await insertRepo({ repoUrl, workspaceId: open.id });
+    await insertRepo({
+      repoUrl,
+      workspaceId: strict.id,
+      externalReviewFilters: { excludeAuthors: ["renovate[bot]"] },
+    });
+    getPullRequest.mockResolvedValue({
+      number: 1,
+      state: "open",
+      headSha: "new",
+      author: "renovate[bot]",
+      labels: [],
+    });
+    const review = await insertReview();
+    const allowedIn = async (workspaceId: string) => {
+      await db.update(prReviews).set({ workspaceId }).where(eq(prReviews.id, review.id));
+      const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
+      return snapshot?.run.spec;
+    };
+    expect(await allowedIn(open.id)).toMatchObject({ autoReviewAllowed: true });
+    expect(await allowedIn(strict.id)).toMatchObject({ autoReviewAllowed: false });
   });
 
   it("is false while the PR can't be read", async () => {

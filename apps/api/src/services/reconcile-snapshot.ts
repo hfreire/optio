@@ -601,7 +601,16 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
   };
 
   // Auto-submit is encoded in repos.externalReviewMode === 'on_pr_post'.
-  const repoRowFull = await db.select().from(repos).where(eq(repos.repoUrl, row.repoUrl)).limit(1);
+  const repoRowFull = await db
+    .select()
+    .from(repos)
+    .where(
+      and(
+        eq(repos.repoUrl, row.repoUrl),
+        row.workspaceId ? eq(repos.workspaceId, row.workspaceId) : undefined,
+      ),
+    )
+    .limit(1);
   const autoSubmitOnReady =
     repoRowFull[0]?.externalReviewMode === "on_pr_post" &&
     !awaitsPerson(row) &&

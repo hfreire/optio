@@ -183,10 +183,9 @@ export async function sweepExternalPrs(): Promise<void> {
               continue;
             }
 
-            if (!(await passesReviewFilters(pr, filters))) continue;
-
             // New commits — spawn a rereview.
             if (pr.headSha && pr.headSha !== existing.headSha) {
+              if (!(await passesReviewFilters(pr, filters))) continue;
               await launchPrReview({
                 prUrl: pr.url,
                 workspaceId: repo.workspaceId ?? undefined,
@@ -198,6 +197,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
             // Waiting on CI — promote when CI clears.
             if (existing.state === PrReviewState.WAITING_CI) {
+              if (existing.origin === "auto" && !(await passesReviewFilters(pr, filters))) continue;
               const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
               const status = determineCheckStatus(checks);
               if (status !== "pending") {
