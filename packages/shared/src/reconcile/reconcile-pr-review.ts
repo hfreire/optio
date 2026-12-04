@@ -1,5 +1,11 @@
 import { PrReviewState } from "../types/pr-review.js";
-import type { PrReviewAction, PrReviewRunStatus, WorldSnapshot } from "./types.js";
+import type {
+  PrReviewAction,
+  PrReviewRunSpec,
+  PrReviewRunStatus,
+  PrStatus,
+  WorldSnapshot,
+} from "./types.js";
 import { readExecution } from "./attachment.js";
 
 /**
@@ -164,10 +170,10 @@ function decideQueued(snapshot: WorldSnapshot): PrReviewAction {
   if (!pr) return { kind: "noop", reason: "pr_info_not_yet_available" };
 
   // Caller can park in waiting_ci when they want CI to clear first.
-  // We infer from settings: origin=auto + CI pending → waiting_ci.
+  // We infer from settings: origin=auto + waitForCi + CI pending → waiting_ci.
   if (snapshot.run.kind !== "pr-review") return { kind: "noop", reason: "wrong_kind" };
   const spec = snapshot.run.spec;
-  if (spec.origin === "auto" && pr.checksStatus === "pending") {
+  if (spec.origin === "auto" && awaitsCi(spec, pr)) {
     return {
       kind: "transition",
       to: PrReviewState.WAITING_CI,
@@ -187,8 +193,11 @@ function decideQueued(snapshot: WorldSnapshot): PrReviewAction {
 function decideWaitingCi(snapshot: WorldSnapshot): PrReviewAction {
   const pr = snapshot.pr;
   if (!pr) return { kind: "noop", reason: "pr_info_not_yet_available" };
-  if (pr.checksStatus === "pending") {
-    return { kind: "noop", reason: "still_waiting_ci" };
+  if (snapshot.run.kind !== "pr-review") return { kind: "noop", reason: "wrong_kind" };
+  const spec = snapshot.run.spec;
+  if (awaitsCi(spec, pr)) return { kind: "noop", reason: "still_waiting_ci" };
+  if (spec.origin === "auto" && !spec.userEngaged && !spec.autoReviewAllowed) {
+    return { kind: "noop", reason: "waiting_ci_filtered" };
   }
   // CI resolved either way — go review. (Even if CI failed, the review
   // may be useful. The agent can mention the failing checks.)
@@ -237,8 +246,10 @@ function decideReady(snapshot: WorldSnapshot): PrReviewAction {
   if (pr.headSha && pr.headSha !== spec.headSha) {
     if (
       spec.origin === "auto" &&
+      spec.autoReviewAllowed &&
       !spec.userEngaged &&
-      snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
+      snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews &&
+      !awaitsCi(spec, pr)
     ) {
       return {
         kind: "launchReviewRun",
@@ -268,8 +279,10 @@ function decideStale(snapshot: WorldSnapshot): PrReviewAction {
   // Auto-origin + under cap → silently rereview. Otherwise wait for user.
   if (
     spec.origin === "auto" &&
+    spec.autoReviewAllowed &&
     !spec.userEngaged &&
-    snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
+    snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews &&
+    !awaitsCi(spec, snapshot.pr)
   ) {
     return {
       kind: "launchReviewRun",
@@ -293,9 +306,11 @@ function decideSubmitted(snapshot: WorldSnapshot): PrReviewAction {
   if (pr.headSha && pr.headSha !== spec.headSha) {
     if (
       spec.origin === "auto" &&
+      spec.autoReviewAllowed &&
       !spec.userEngaged &&
       snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
     ) {
+      if (awaitsCi(spec, pr)) return { kind: "noop", reason: "submitted_awaiting_ci" };
       return {
         kind: "launchReviewRun",
         runKind: "rereview",
@@ -314,6 +329,10 @@ function decideSubmitted(snapshot: WorldSnapshot): PrReviewAction {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+function awaitsCi(spec: PrReviewRunSpec, pr: PrStatus | null): boolean {
+  return spec.waitForCi && pr?.checksStatus === "pending";
+}
 
 function jitteredBackoff(attempts: number): number {
   const base = Math.min(30_000, 1_000 * 2 ** Math.min(attempts, 5));

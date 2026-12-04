@@ -1,4 +1,7 @@
+import { countAutoRereviews, maxAutoRereviews } from "./auto-rereview-cap.js";
+import { passesReviewFilters } from "./external-review-filters.js";
 import { readPrReviews } from "./pr-review-state.js";
+import { awaitsPerson } from "./pr-review-thread-actions.js";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import {
@@ -9,7 +12,6 @@ import {
   taskEvents,
   prReviews,
   prReviewRuns,
-  prReviewEvents,
   persistentAgents,
   persistentAgentMessages,
   agentPods,
@@ -53,6 +55,9 @@ import { checkBlockingSubtasks } from "./subtask-service.js";
 import { getPod } from "./agent-pod-pool.js";
 import { jobRunCapacity } from "./workflow-service.js";
 import { logger } from "../logger.js";
+
+/** Refused auto-submits after which a review is left for a person to post. */
+export const AUTO_SUBMIT_MAX_ATTEMPTS = 5;
 
 /**
  * Build a WorldSnapshot for a given run.
@@ -582,35 +587,51 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
   if (!row) return null;
 
   const repoConfig = await loadRepoSettings(row.repoUrl, row.workspaceId ?? null);
-  const maxAutoRereviews = repoConfig?.maxAutoResumes ?? parseIntEnv("OPTIO_MAX_AUTO_RESUMES", 10);
+  const rereviewCap = maxAutoRereviews(repoConfig);
 
   const run: Run = {
     kind: "pr-review",
     ref,
     spec: buildPrReviewSpec(row, {
       autoSubmitOnReady: false, // read below
-      maxAutoRereviews,
+      autoReviewAllowed: false, // read below
+      maxAutoRereviews: rereviewCap,
+      waitForCi: true, // read below
     }),
     status: await buildPrReviewStatus(row),
   };
 
   // Auto-submit is encoded in repos.externalReviewMode === 'on_pr_post'.
-  const repoRowFull = await db.select().from(repos).where(eq(repos.repoUrl, row.repoUrl)).limit(1);
-  const autoSubmitOnReady = repoRowFull[0]?.externalReviewMode === "on_pr_post";
-  const specWithAuto: PrReviewRunSpec = {
-    ...run.spec,
-    autoSubmitOnReady,
-  };
-  const runWithAuto: Run = { ...run, spec: specWithAuto };
+  const repoRowFull = await db
+    .select()
+    .from(repos)
+    .where(
+      and(
+        eq(repos.repoUrl, row.repoUrl),
+        row.workspaceId ? eq(repos.workspaceId, row.workspaceId) : undefined,
+      ),
+    )
+    .limit(1);
+  const autoSubmitOnReady =
+    repoRowFull[0]?.externalReviewMode === "on_pr_post" &&
+    !awaitsPerson(row) &&
+    row.reconcileAttempts < AUTO_SUBMIT_MAX_ATTEMPTS;
 
   const [prResult, recentAutoRereviewCount, activeRun] = await Promise.all([
-    loadPrStatusForReview(row).catch((err) => {
+    loadPrStatusForReview(row, repoRowFull[0]?.externalReviewFilters ?? null).catch((err) => {
       readErrors.push({ source: "pr", message: String(err) });
       return null;
     }),
-    countRecentAutoRereviews(row.id).catch(() => 0),
+    countAutoRereviews(row.id).catch(() => 0),
     loadActiveReviewRun(row.id),
   ]);
+  const specWithAuto: PrReviewRunSpec = {
+    ...run.spec,
+    autoSubmitOnReady,
+    autoReviewAllowed: prResult?.autoReviewAllowed ?? false,
+    waitForCi: repoRowFull[0]?.externalReviewWaitForCi ?? true,
+  };
+  const runWithAuto: Run = { ...run, spec: specWithAuto };
 
   const stallThresholdMs = parseIntEnv("OPTIO_STALL_THRESHOLD_MS", DEFAULT_STALL_THRESHOLD_MS);
 
@@ -618,7 +639,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
     now,
     run: runWithAuto,
     pod: null,
-    pr: prResult,
+    pr: prResult?.pr ?? null,
     dependencies: [],
     blockingSubtasks: [],
     capacity: {
@@ -635,7 +656,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
       offPeakOnly: false,
       offPeakActive: false,
       hasReviewSubtask: false,
-      maxAutoResumes: maxAutoRereviews,
+      maxAutoResumes: rereviewCap,
       recentAutoResumeCount: recentAutoRereviewCount,
     },
     readErrors,
@@ -663,7 +684,10 @@ async function loadActiveReviewRun(prReviewId: string) {
 
 function buildPrReviewSpec(
   row: typeof prReviews.$inferSelect,
-  extras: { autoSubmitOnReady: boolean; maxAutoRereviews: number },
+  extras: Pick<
+    PrReviewRunSpec,
+    "autoSubmitOnReady" | "maxAutoRereviews" | "autoReviewAllowed" | "waitForCi"
+  >,
 ): PrReviewRunSpec {
   return {
     prUrl: row.prUrl,
@@ -678,6 +702,8 @@ function buildPrReviewSpec(
     headSha: row.headSha,
     autoSubmitOnReady: extras.autoSubmitOnReady,
     maxAutoRereviews: extras.maxAutoRereviews,
+    autoReviewAllowed: extras.autoReviewAllowed,
+    waitForCi: extras.waitForCi,
   };
 }
 
@@ -708,7 +734,10 @@ async function buildPrReviewStatus(row: typeof prReviews.$inferSelect): Promise<
   };
 }
 
-async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promise<PrStatus | null> {
+async function loadPrStatusForReview(
+  row: typeof prReviews.$inferSelect,
+  filters: (typeof repos.$inferSelect)["externalReviewFilters"],
+): Promise<{ pr: PrStatus; autoReviewAllowed: boolean } | null> {
   const parsed = parsePrUrl(row.prUrl);
   if (!parsed) return null;
   const platformResult = await getGitPlatformForRepo(row.repoUrl, { server: true }).catch(
@@ -721,13 +750,16 @@ async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promis
   if (!prData) return null;
 
   const [checkRuns, reviews] = await Promise.all([
-    platform.getCIChecks(ri, prData.headSha).catch(() => []),
+    platform.getCIChecks(ri, prData.headSha).catch((err) => {
+      logger.warn({ err, prUrl: row.prUrl }, "could not read the PR's checks");
+      return null;
+    }),
     readPrReviews(platform, ri, parsed.prNumber, prData),
   ]);
-  const checksStatus = determineCheckStatus(checkRuns);
+  const checksStatus = checkRuns ? determineCheckStatus(checkRuns) : "pending";
   const reviewResult = determineReviewStatus(reviews);
 
-  return {
+  const pr: PrStatus = {
     url: row.prUrl,
     number: parsed.prNumber,
     state: prData.merged ? "merged" : prData.state,
@@ -739,23 +771,7 @@ async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promis
     latestReviewComments: reviewResult.comments || null,
     headSha: prData.headSha ?? null,
   };
-}
-
-async function countRecentAutoRereviews(prReviewId: string): Promise<number> {
-  const [{ count }] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(prReviewEvents)
-    .where(
-      sql`${prReviewEvents.prReviewId} = ${prReviewId}
-        AND ${prReviewEvents.trigger} LIKE 'auto_rereview_%'
-        AND ${prReviewEvents.createdAt} > COALESCE(
-          (SELECT MAX(e2.created_at) FROM pr_review_events e2
-           WHERE e2.pr_review_id = ${prReviewId}
-           AND e2.trigger IN ('user_rereview', 'user_submit', 'user_relaunch', 'user_cancel')),
-          '1970-01-01'::timestamptz
-        )`,
-    );
-  return Number(count);
+  return { pr, autoReviewAllowed: await passesReviewFilters(prData, filters) };
 }
 
 // ── Persistent Agent snapshot ──────────────────────────────────────────────

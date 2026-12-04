@@ -16,16 +16,25 @@
  * the reconciler and worker pipelines fire uniformly.
  */
 import { Queue, Worker } from "bullmq";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { repos, prReviews } from "../db/schema.js";
-import { parseIntEnv, parseRepoUrl, PrReviewState } from "@optio/shared";
-import { getGitPlatformForRepo } from "../services/git-token-service.js";
+import { repos, prReviews, prReviewRuns } from "../db/schema.js";
 import {
-  launchPrReview,
-  isOptioAuthoredPr,
-  preferredReview,
-} from "../services/pr-review-service.js";
+  parseIntEnv,
+  parseRepoUrl,
+  PrReviewState,
+  type GitPlatform,
+  type PullRequest,
+  type RepoIdentifier,
+} from "@optio/shared";
+import { getGitPlatformForRepo } from "../services/git-token-service.js";
+import { launchPrReview, preferredReview } from "../services/pr-review-service.js";
+import {
+  releaseHeldThreads,
+  threadsAwaitingFollowUp,
+} from "../services/pr-review-thread-actions.js";
+import { countAutoRereviews, maxAutoRereviews } from "../services/auto-rereview-cap.js";
+import { passesReviewFilters } from "../services/external-review-filters.js";
 import { logger } from "../logger.js";
 import { getBullMQOptions } from "../services/redis-config.js";
 import { scheduleRepeat } from "../services/repeat-jobs.js";
@@ -38,30 +47,6 @@ const bullmqOpts = getBullMQOptions();
 const externalPrReviewQueue = new Queue("external-pr-review", {
   ...bullmqOpts,
 });
-
-type Filters = NonNullable<(typeof repos.$inferSelect)["externalReviewFilters"]>;
-
-function passesFilters(
-  pr: { draft: boolean; author: string | null; labels: string[] },
-  filters: Filters | null,
-): boolean {
-  if (!filters) return true;
-  if (filters.skipDrafts && pr.draft) return false;
-
-  const author = pr.author ?? "";
-  if (filters.includeAuthors && filters.includeAuthors.length > 0) {
-    if (!author || !filters.includeAuthors.includes(author)) return false;
-  }
-  if (filters.excludeAuthors && filters.excludeAuthors.includes(author)) return false;
-
-  const labels = pr.labels ?? [];
-  if (filters.includeLabels && filters.includeLabels.length > 0) {
-    if (!labels.some((l) => filters.includeLabels!.includes(l))) return false;
-  }
-  if (filters.excludeLabels && labels.some((l) => filters.excludeLabels!.includes(l))) return false;
-
-  return true;
-}
 
 /**
  * One sweep at a time across instances (a poller lease); a sweep that does
@@ -91,6 +76,46 @@ export function startExternalPrReviewWorker() {
   });
 
   return worker;
+}
+
+/** A submitted auto review whose threads got a reply since, with no new push. */
+/** Follow-ups per posted review, whatever the thread replies say. */
+const MAX_FOLLOW_UPS = 5;
+
+async function awaitsThreadFollowUp(
+  review: typeof prReviews.$inferSelect,
+  pr: PullRequest,
+  platform: GitPlatform,
+  ri: RepoIdentifier,
+): Promise<boolean> {
+  if (
+    review.origin !== "auto" ||
+    review.state !== PrReviewState.SUBMITTED ||
+    pr.headSha !== review.headSha ||
+    !review.postedReviewIds.length ||
+    !platform.listReviewThreads
+  ) {
+    return false;
+  }
+  const runs = await db
+    .select({ kind: prReviewRuns.kind, createdAt: prReviewRuns.createdAt })
+    .from(prReviewRuns)
+    .where(and(eq(prReviewRuns.prReviewId, review.id), ne(prReviewRuns.kind, "chat")))
+    .orderBy(desc(prReviewRuns.createdAt));
+  // A reply that lands while a run is going is newer than that run's start.
+  const lastStart = runs[0]?.createdAt ?? review.updatedAt;
+  if (pr.updatedAt && Date.parse(pr.updatedAt) <= lastStart.getTime()) return false;
+  const lastFull = runs.findIndex((r) => r.kind !== "threads-only");
+  if ((lastFull === -1 ? runs.length : lastFull) >= MAX_FOLLOW_UPS) return false;
+  const lookup = await platform.listReviewThreads(ri, pr.number);
+  const held = releaseHeldThreads(review.heldThreads, lookup);
+  if (held.length !== review.heldThreads.length) {
+    await db.update(prReviews).set({ heldThreads: held }).where(eq(prReviews.id, review.id));
+  }
+  const heldIds = new Set(held.map((t) => t.threadId));
+  return threadsAwaitingFollowUp(lookup, review.postedReviewIds, review.threadWatermarks).some(
+    (t) => !heldIds.has(t.threadId),
+  );
 }
 
 /** One sweep over every repo that reviews external PRs. */
@@ -145,10 +170,11 @@ export async function sweepExternalPrs(): Promise<void> {
             if (existing.userEngaged) {
               // But still advance waiting_ci if CI has cleared.
               if (existing.state === PrReviewState.WAITING_CI) {
-                const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+                const checks = await platform.getCIChecks(ri, pr.headSha);
                 const status = determineCheckStatus(checks);
                 if (status !== "pending") {
                   await launchPrReview({
+                    launchReason: "ci_finished",
                     prUrl: pr.url,
                     workspaceId: repo.workspaceId ?? undefined,
                     origin: existing.origin as "auto" | "manual",
@@ -159,23 +185,14 @@ export async function sweepExternalPrs(): Promise<void> {
               continue;
             }
 
-            // New commits — spawn a rereview.
-            if (pr.headSha && pr.headSha !== existing.headSha) {
-              await launchPrReview({
-                prUrl: pr.url,
-                workspaceId: repo.workspaceId ?? undefined,
-                origin: "auto",
-                seenVersion: existing.updatedAt,
-              });
-              continue;
-            }
-
             // Waiting on CI — promote when CI clears.
             if (existing.state === PrReviewState.WAITING_CI) {
-              const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+              if (existing.origin === "auto" && !(await passesReviewFilters(pr, filters))) continue;
+              const checks = await platform.getCIChecks(ri, pr.headSha);
               const status = determineCheckStatus(checks);
               if (status !== "pending") {
                 await launchPrReview({
+                  launchReason: "ci_finished",
                   prUrl: pr.url,
                   workspaceId: repo.workspaceId ?? undefined,
                   origin: "auto",
@@ -185,22 +202,50 @@ export async function sweepExternalPrs(): Promise<void> {
               continue;
             }
 
+            // New commits — spawn a rereview.
+            if (pr.headSha && pr.headSha !== existing.headSha) {
+              if (!(await passesReviewFilters(pr, filters))) continue;
+              if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
+              if (repo.externalReviewWaitForCi) {
+                const checks = await platform.getCIChecks(ri, pr.headSha);
+                if (determineCheckStatus(checks) === "pending") continue;
+              }
+              await launchPrReview({
+                launchReason: "new_commits",
+                prUrl: pr.url,
+                workspaceId: repo.workspaceId ?? undefined,
+                origin: "auto",
+                seenVersion: existing.updatedAt,
+              });
+              continue;
+            }
+
+            if (await awaitsThreadFollowUp(existing, pr, platform, ri)) {
+              await launchPrReview({
+                launchReason: "thread_reply",
+                prUrl: pr.url,
+                workspaceId: repo.workspaceId ?? undefined,
+                origin: "auto",
+                seenVersion: existing.updatedAt,
+                runKind: "threads-only",
+              });
+            }
             continue;
           }
 
           // No existing review — apply filters, then decide whether to
           // park in waiting_ci or launch immediately.
-          if (!passesFilters(pr, filters)) continue;
-          if (filters?.skipOptioAuthored && (await isOptioAuthoredPr(pr.url))) continue;
+          if (!(await passesReviewFilters(pr, filters))) continue;
 
           let startInWaitingCi = false;
           if (repo.externalReviewWaitForCi) {
-            const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+            const checks = await platform.getCIChecks(ri, pr.headSha);
             const status = determineCheckStatus(checks);
             if (status === "pending") startInWaitingCi = true;
           }
 
           await launchPrReview({
+            launchReason: "new_pr",
             prUrl: pr.url,
             workspaceId: repo.workspaceId ?? undefined,
             origin: "auto",
