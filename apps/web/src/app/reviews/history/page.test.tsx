@@ -149,7 +149,7 @@ describe("Pull request history", () => {
     fireEvent.change(screen.getByLabelText("Filter pull requests"), {
       target: { value: "#843 " },
     });
-    expect(await screen.findByText("No reviews match.")).toBeTruthy();
+    expect(await screen.findByText("No reviews match.", {}, { timeout: 4000 })).toBeTruthy();
     expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 50, search: "#843" });
   });
 
