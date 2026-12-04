@@ -229,6 +229,7 @@ export interface PrReviewRunSummary {
   repoOwner: string;
   repoName: string;
   kind: string;
+  launchReason: string | null;
   state: string;
   verdict: string | null;
   costUsd: string | null;

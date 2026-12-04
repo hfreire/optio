@@ -182,6 +182,7 @@ const RecentReviewRunsResponseSchema = z
         repoOwner: z.string(),
         repoName: z.string(),
         kind: z.string(),
+        launchReason: z.string().nullable().describe("Why the run started, e.g. `new_commits`"),
         state: z.string(),
         verdict: z.string().nullable().describe("The verdict this run drafted"),
         costUsd: z.string().nullable(),
