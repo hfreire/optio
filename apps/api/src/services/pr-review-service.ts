@@ -37,7 +37,6 @@ import {
 import { db } from "../db/client.js";
 import {
   repos,
-  tasks,
   prReviews,
   prReviewRuns,
   prReviewEvents,
@@ -695,6 +694,7 @@ export async function enqueueReviewRun(
     });
   }
 
+  let runKind = kind;
   // The PR sweep and the reconciler can both launch on one push; the row lock
   // makes the second of them reuse the first one's run instead of starting another.
   const { run, reused } = await db.transaction(async (tx) => {
@@ -721,12 +721,26 @@ export async function enqueueReviewRun(
         .limit(1);
       if (active) return { run: active, reused: true };
     }
+    if (kind === "initial") {
+      const [earlier] = await tx
+        .select({ id: prReviewRuns.id })
+        .from(prReviewRuns)
+        .where(
+          and(
+            eq(prReviewRuns.prReviewId, prReviewId),
+            inArray(prReviewRuns.kind, ["initial", "rereview"]),
+            eq(prReviewRuns.state, PrReviewRunState.COMPLETED),
+          ),
+        )
+        .limit(1);
+      if (earlier) runKind = "rereview";
+    }
     const [inserted] = await tx
       .insert(prReviewRuns)
       .values({
         ...(opts.id ? { id: opts.id } : {}),
         prReviewId,
-        kind,
+        kind: runKind,
         state: PrReviewRunState.QUEUED,
         prompt: renderedPrompt,
         resumeSessionId: opts.resumeSessionId ?? null,
@@ -754,7 +768,7 @@ export async function enqueueReviewRun(
 
   // Ensure parent state reflects that a run is in flight.
   if (review.state !== PrReviewState.REVIEWING) {
-    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, `launch_${kind}`, {
+    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, `launch_${runKind}`, {
       runId: run.id,
     });
   }
@@ -772,7 +786,7 @@ export async function enqueueReviewRun(
   );
 
   logger.info(
-    { prReviewId, runId: run.id, kind, prNumber: review.prNumber },
+    { prReviewId, runId: run.id, kind: runKind, prNumber: review.prNumber },
     "PR review run enqueued",
   );
 
@@ -1568,20 +1582,4 @@ export async function setControlIntent(id: string, intent: "cancel" | "rereview"
     .set({ controlIntent: intent, updatedAt: new Date() })
     .where(eq(prReviews.id, id));
   await enqueueReconcile({ kind: "pr-review", id }, { reason: `intent:${intent}` }).catch(() => {});
-}
-
-// ── Helpers used by poller / pr-watcher / tasks filter ─────────────────────
-
-/**
- * Check whether a PR is the product of an optio coding task. Used by the
- * poller to skip auto-reviewing Optio-authored PRs (to avoid infinite
- * loops).
- */
-export async function isOptioAuthoredPr(prUrl: string): Promise<boolean> {
-  const [row] = await db
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(eq(tasks.prUrl, prUrl))
-    .limit(1);
-  return !!row;
 }

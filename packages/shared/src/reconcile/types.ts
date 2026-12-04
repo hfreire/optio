@@ -178,6 +178,8 @@ export interface PrReviewRunSpec {
   autoSubmitOnReady: boolean;
   /** Cap on auto-rereviews before we leave in stale. */
   maxAutoRereviews: number;
+  /** The repo's review filters admit this PR; false while the PR can't be read. */
+  autoReviewAllowed: boolean;
 }
 
 export interface PrReviewRunStatus {

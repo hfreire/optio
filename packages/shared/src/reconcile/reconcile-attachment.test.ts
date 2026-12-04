@@ -556,6 +556,7 @@ function reviewRun(status: Partial<PrReviewRunStatus>): Run {
       headSha: "abc",
       autoSubmitOnReady: false,
       maxAutoRereviews: 3,
+      autoReviewAllowed: true,
     },
     status: {
       state: PrReviewState.REVIEWING,
