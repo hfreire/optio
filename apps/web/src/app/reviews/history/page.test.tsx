@@ -114,7 +114,7 @@ describe("Pull request history", () => {
     });
     render(<ReviewHistoryPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
-    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 100, repoUrl: undefined });
+    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 100 });
   });
 
   it("narrows to one repo, starting again from the newest runs", async () => {
@@ -137,6 +137,31 @@ describe("Pull request history", () => {
       limit: 50,
       repoUrl: "https://github.com/acme/api",
     });
+  });
+
+  it("searches all past reviews, starting again from the newest", async () => {
+    listRecentReviewRuns.mockImplementation(async ({ search }: { search?: string }) => ({
+      repos: [],
+      runs: search ? [] : Array.from({ length: 50 }, (_, i) => run({ id: `run-${i}` })),
+    }));
+    render(<ReviewHistoryPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    fireEvent.change(screen.getByLabelText("Filter pull requests"), {
+      target: { value: "#843 " },
+    });
+    expect(await screen.findByText("No reviews match.")).toBeTruthy();
+    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 50, search: "#843" });
+  });
+
+  it("copies a PR's title", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    listRecentReviewRuns.mockResolvedValue({ repos: [], runs: [run({})] });
+    render(<ReviewHistoryPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Copy title" }));
+    expect(writeText).toHaveBeenCalledWith("fix: retry uploads");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 
   it("says so when the list cannot be loaded", async () => {

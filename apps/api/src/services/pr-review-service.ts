@@ -146,6 +146,7 @@ async function fetchPrContext(
   userId?: string,
 ): Promise<{
   prTitle: string;
+  prAuthor?: string | null;
   prBody: string;
   headSha: string;
   existingReviews: string;
@@ -159,6 +160,7 @@ async function fetchPrContext(
 
   const out = {
     prTitle: "",
+    prAuthor: null as string | null,
     prBody: "",
     headSha: "",
     existingReviews: "",
@@ -168,6 +170,7 @@ async function fetchPrContext(
 
   const prData = await platform.getPullRequest(ri, prNumber);
   out.prTitle = prData.title;
+  out.prAuthor = prData.author;
   out.prBody = prData.body;
   out.headSha = prData.headSha;
 
@@ -589,6 +592,7 @@ export async function enqueueReviewRun(
   // Chat turns reuse the prior session and just forward the user's text.
   let renderedPrompt: string;
   let taskFileContent: string;
+  let prDetails: { prTitle?: string; prAuthor?: string | null } = {};
   let headSha = review.headSha;
   if (kind === "chat") {
     renderedPrompt = opts.prompt ?? "";
@@ -597,6 +601,7 @@ export async function enqueueReviewRun(
     const prContext =
       opts.prContext ?? (await fetchPrContext(review.repoUrl, review.prNumber, opts.createdBy));
     headSha = prContext.headSha || headSha;
+    prDetails = { prTitle: prContext.prTitle, prAuthor: prContext.prAuthor };
 
     const template =
       repoConfig.reviewPromptTemplate ??
@@ -643,6 +648,7 @@ export async function enqueueReviewRun(
       prompt: renderedPrompt,
       resumeSessionId: opts.resumeSessionId ?? null,
       metadata: {
+        ...prDetails,
         taskFileContent,
         taskFilePath: REVIEW_TASK_FILE_PATH,
         claudeModel: repoConfig.reviewModel ?? "sonnet",
@@ -698,16 +704,17 @@ export async function listPrReviewRuns(prReviewId: string): Promise<PrReviewRun[
 export async function listRecentReviewRuns(input: {
   workspaceId?: string | null;
   repoUrl?: string;
+  search?: string;
   limit: number;
 }) {
+  const prTitle = sql<string | null>`${prReviewRuns.metadata}->>'prTitle'`;
+  const needle = input.search?.trim().replace(/^#/, "");
   return db
     .select({
       id: prReviewRuns.id,
       prReviewId: prReviewRuns.prReviewId,
       prNumber: prReviews.prNumber,
-      prTitle: sql<
-        string | null
-      >`substring(${prReviewRuns.metadata}->>'taskFileContent' from '## PR #[0-9]+: ([^\n]+)')`,
+      prTitle,
       prUrl: prReviews.prUrl,
       repoOwner: prReviews.repoOwner,
       repoName: prReviews.repoName,
@@ -728,6 +735,9 @@ export async function listRecentReviewRuns(input: {
         sql`${prReviewRuns.kind} <> 'chat'`,
         input.workspaceId ? eq(prReviews.workspaceId, input.workspaceId) : undefined,
         input.repoUrl ? eq(prReviews.repoUrl, input.repoUrl) : undefined,
+        needle
+          ? sql`strpos(lower(concat_ws(chr(10), ${prTitle}, ${prReviews.prNumber}, ${prReviews.repoOwner} || '/' || ${prReviews.repoName}, ${prReviewRuns.metadata}->>'prAuthor')), lower(${needle})) > 0`
+          : undefined,
       ),
     )
     .orderBy(

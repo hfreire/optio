@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api-client";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { usePageTitle } from "@/hooks/use-page-title";
+import { CopyTitleButton } from "@/components/copy-title-button";
 import { usePrReviewLogs } from "@/hooks/use-pr-review-logs";
 import { classifyError } from "@optio/shared";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -346,13 +347,23 @@ export default function ReviewDetailPage({ params }: { params: Promise<{ id: str
           ? { label: "Cancelled", tone: "muted" as const }
           : undefined;
 
+  const prTitle: string | undefined = runs.find((r) => r.metadata?.prTitle)?.metadata.prTitle;
+
   return (
     <div className="flex flex-col h-full">
       <DetailHeader
         icon={
           <AgentAvatar runtime={runs[0]?.metadata?.agentType} origin={{ spawnedBy: "review" }} />
         }
-        title={`Review: PR #${review.prNumber}`}
+        title={
+          prTitle ? (
+            <>
+              {prTitle} <CopyTitleButton title={prTitle} className="align-middle" />
+            </>
+          ) : (
+            `Review: PR #${review.prNumber}`
+          )
+        }
         subtitle={
           <>
             <PrIcon colored={false} className="w-3.5 h-3.5" />

@@ -159,6 +159,11 @@ const recentRunsQuerySchema = z
   .object({
     limit: z.coerce.number().int().min(1).max(500).default(50),
     repoUrl: z.string().optional().describe("Only runs for this repo"),
+    search: z
+      .string()
+      .max(200)
+      .optional()
+      .describe("Only runs whose PR title, number, repo or author contains this"),
   })
   .describe("Query parameters for listing recent review runs");
 

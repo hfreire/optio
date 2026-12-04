@@ -109,13 +109,14 @@ describe("GET /api/pr-review-runs", () => {
 
     const res = await app.inject({
       method: "GET",
-      url: `/api/pr-review-runs?limit=20&repoUrl=${encodeURIComponent(repos[0].repoUrl)}`,
+      url: `/api/pr-review-runs?limit=20&search=%23843&repoUrl=${encodeURIComponent(repos[0].repoUrl)}`,
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ runs: [], repos });
     expect(mockListRecentReviewRuns).toHaveBeenCalledWith({
       workspaceId: "ws-1",
       repoUrl: repos[0].repoUrl,
+      search: "#843",
       limit: 20,
     });
     expect(mockListReviewedRepos).toHaveBeenCalledWith("ws-1");

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ExternalLink, GitPullRequest } from "lucide-react";
 import { api, type PrReviewRunSummary } from "@/lib/api-client";
 import { usePageTitle } from "@/hooks/use-page-title";
+import { CopyTitleButton } from "@/components/copy-title-button";
 import { PageHeader } from "@/components/page-header";
 import { RepoFilter } from "@/components/pr-browser";
 import { OctCheck, OctCommentDiscussion, OctFileDiff } from "@/components/pr-inbox/octicons";
@@ -12,11 +13,13 @@ import { PullRequestTabs } from "@/components/pr-inbox/tabs";
 import { StateBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelEmpty } from "@/components/ui/panel";
+import { SearchField } from "@/components/ui/search-field";
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
 const MAX_RUNS = 500;
 const POLL_MS = 15_000;
+const SEARCH_DELAY_MS = 250;
 
 const KINDS: Record<string, string> = {
   initial: "First review",
@@ -53,14 +56,30 @@ export default function ReviewHistoryPage() {
   const [runs, setRuns] = useState<PrReviewRunSummary[] | null>(null);
   const [repos, setRepos] = useState<Array<{ id: string; fullName: string }>>([]);
   const [repoUrl, setRepoUrl] = useState("");
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const next = query.trim();
+    if (next === search) return;
+    const timer = setTimeout(() => {
+      setSearch(next);
+      setLimit(PAGE_SIZE);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [query, search]);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
-        const res = await api.listRecentReviewRuns({ limit, repoUrl: repoUrl || undefined });
+        const res = await api.listRecentReviewRuns({
+          limit,
+          repoUrl: repoUrl || undefined,
+          search: search || undefined,
+        });
         if (!active) return;
         setRuns(res.runs);
         setRepos(res.repos.map((r) => ({ id: r.repoUrl, fullName: r.fullName })));
@@ -77,7 +96,7 @@ export default function ReviewHistoryPage() {
       active = false;
       clearInterval(poll);
     };
-  }, [limit, repoUrl]);
+  }, [limit, repoUrl, search]);
 
   const pickRepo = (next: string) => {
     if (next === repoUrl) return;
@@ -95,11 +114,17 @@ export default function ReviewHistoryPage() {
         description="Reviews Optio is running now, and the ones it has finished."
       />
       <PullRequestTabs active="history" />
-      {repos.length > 1 && (
-        <div className="mb-4">
-          <RepoFilter repos={repos} value={repoUrl} onChange={pickRepo} />
-        </div>
-      )}
+      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+        {repos.length > 1 && <RepoFilter repos={repos} value={repoUrl} onChange={pickRepo} />}
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          label="Filter pull requests"
+          placeholder="Filter by title, #, repo, author…"
+          size="sm"
+          className="w-full lg:ml-auto lg:w-72"
+        />
+      </div>
       {error && (
         <p role="alert" className="mb-3 text-sm text-error">
           Couldn&apos;t load review history: {error}
@@ -110,7 +135,11 @@ export default function ReviewHistoryPage() {
           {!runs ? (
             <PanelEmpty>Loading reviews…</PanelEmpty>
           ) : runs.length === 0 ? (
-            <PanelEmpty>Optio hasn&apos;t reviewed any pull requests yet.</PanelEmpty>
+            <PanelEmpty>
+              {search || repoUrl
+                ? "No reviews match."
+                : "Optio hasn't reviewed any pull requests yet."}
+            </PanelEmpty>
           ) : (
             <div className="divide-y divide-border/60">
               {runs.map((run) => (
@@ -152,6 +181,9 @@ function RunRow({ run }: { run: PrReviewRunSummary }) {
           </Link>
           {run.prTitle && (
             <span className="shrink-0 tabular-nums text-text-muted/70">#{run.prNumber}</span>
+          )}
+          {run.prTitle && (
+            <CopyTitleButton title={run.prTitle} className="relative z-10 -my-1 self-center" />
           )}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2">

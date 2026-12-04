@@ -14,7 +14,6 @@ import {
   listReviewedRepos,
   mergePr,
   parseReviewOutput,
-  reviewContextFileContent,
 } from "./pr-review-service.js";
 import { insertRepo, insertWorkspace } from "../test-utils/integration/fixtures.js";
 
@@ -152,31 +151,34 @@ describe("listRecentReviewRuns", () => {
     ]);
   });
 
-  it("reads the PR's title from the run's context file", async () => {
+  it("searches by title, number, repo or author", async () => {
     const own = await insertWorkspace();
-    const review = await reviewIn(own.id, "https://github.com/o/r/pull/24");
-    const titled = await insertRun(review, "initial", "completed", 60);
-    const untitled = await insertRun(review, "rereview", "completed", 90);
-    const taskFileContent = reviewContextFileContent({
-      prNumber: 24,
-      prUrl: "https://github.com/o/r/pull/24",
-      prTitle: "fix: retry uploads (#12)",
-      prBody: "## PR #9: not this one",
-      existingReviews: "",
-      prComments: "",
-      inlineComments: "",
-      baseBranch: "main",
-    });
+    const a = await reviewIn(own.id, "https://github.com/o/r/pull/24");
+    const b = await reviewIn(own.id, "https://github.com/o/r/pull/843");
     await db
-      .update(prReviewRuns)
-      .set({ metadata: { taskFileContent } })
-      .where(eq(prReviewRuns.id, titled));
+      .update(prReviews)
+      .set({ prNumber: 843, repoOwner: "acme", repoName: "web" })
+      .where(eq(prReviews.id, b));
+    const upload = await insertRun(a, "initial", "completed", 60);
+    const bump = await insertRun(b, "initial", "completed", 90);
+    const untitled = await insertRun(b, "rereview", "completed", 120);
+    for (const [id, metadata] of [
+      [upload, { prTitle: "fix: Retry 50% of uploads", prAuthor: "alice" }],
+      [bump, { prTitle: "chore: bump eslint", prAuthor: "renovate[bot]" }],
+    ] as const)
+      await db.update(prReviewRuns).set({ metadata }).where(eq(prReviewRuns.id, id));
 
-    const runs = await listRecentReviewRuns({ workspaceId: own.id, limit: 10 });
-    expect(runs.map((r) => [r.id, r.prTitle, r.prUrl])).toEqual([
-      [titled, "fix: retry uploads (#12)", "https://github.com/o/r/pull/24"],
-      [untitled, null, "https://github.com/o/r/pull/24"],
-    ]);
+    const search = async (text: string) =>
+      (await listRecentReviewRuns({ workspaceId: own.id, search: text, limit: 10 })).map(
+        (r) => r.id,
+      );
+    expect(await search("retry")).toEqual([upload]);
+    expect(await search(" #843 ")).toEqual([bump, untitled]);
+    expect(await search("ACME/web")).toEqual([bump, untitled]);
+    expect(await search("renovate[bot]")).toEqual([bump]);
+    expect(await search("0%")).toEqual([upload]);
+    expect(await search("t%s")).toEqual([]);
+    expect(await search("#")).toEqual([upload, bump, untitled]);
   });
 
   it("shows each run the verdict it drafted, and none on a run that drafted none", async () => {
