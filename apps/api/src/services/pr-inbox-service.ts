@@ -20,6 +20,7 @@ import {
   prFactsInFlight as inFlight,
 } from "./pr-inbox-cache.js";
 import { prReviews, repos, taskPrs, tasks, users } from "../db/schema.js";
+import { viewerTeams } from "./review-teams-service.js";
 import { logger } from "../logger.js";
 import { getGitPlatformForRepo } from "./git-token-service.js";
 import { fetchGitHubPrFacts } from "./git-platform/github-pr-facts.js";
@@ -362,7 +363,8 @@ export async function getPrInbox(input: {
   };
   await Promise.all(Array.from({ length: Math.min(REPO_CONCURRENCY, repoRows.length) }, work));
 
-  const viewer = await viewerHandles(userId);
+  const [handles, teams] = await Promise.all([viewerHandles(userId), viewerTeams(userId)]);
+  const viewer = { ...handles, teams };
   const urls = perRepo.flatMap((r) => r.facts.map((f) => f.url));
   const [agents, reviews] = await Promise.all([
     agentLinks(urls, workspaceId, userId),

@@ -1611,6 +1611,22 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
+  getPrInboxTeams: () =>
+    request<{
+      teams: Array<{ slug: string; name: string; org: string }>;
+      selected: string[];
+      unavailable: {
+        reason: "no_own_token" | "github_error" | "invalid_team";
+        message: string;
+      } | null;
+    }>("/api/pr-inbox/teams"),
+
+  setPrInboxTeams: (data: { teams: string[] }) =>
+    request<{ selected: string[] }>("/api/pr-inbox/teams", {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
+
   runPrQuickAction: (data: {
     prUrl: string;
     action: "update_branch" | "rerun_checks" | "approve";

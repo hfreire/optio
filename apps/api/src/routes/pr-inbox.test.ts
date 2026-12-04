@@ -4,6 +4,8 @@ import { buildRouteTestApp } from "../test-utils/build-route-test-app.js";
 const getPrInbox = vi.fn();
 const setViewerHandles = vi.fn();
 const sendPrToAgent = vi.fn();
+const getReviewTeamsState = vi.fn();
+const setReviewTeams = vi.fn();
 const runPrQuickAction = vi.fn();
 
 vi.mock("../services/pr-inbox-service.js", () => {
@@ -23,6 +25,21 @@ vi.mock("../services/pr-inbox-service.js", () => {
     runPrQuickAction: (...a: unknown[]) => runPrQuickAction(...a),
   };
 });
+vi.mock("../services/review-teams-service.js", () => {
+  class ReviewTeamsError extends Error {
+    constructor(
+      readonly reason: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ReviewTeamsError,
+    getReviewTeamsState: (...a: unknown[]) => getReviewTeamsState(...a),
+    setReviewTeams: (...a: unknown[]) => setReviewTeams(...a),
+  };
+});
 vi.mock("../services/optio-action-service.js", () => ({
   logAction: vi.fn().mockResolvedValue(undefined),
 }));
@@ -30,6 +47,7 @@ vi.mock("./work-defaults.js", () => ({ settingsUserId: async () => "user-1" }));
 
 const { prInboxRoutes } = await import("./pr-inbox.js");
 const svc = await import("../services/pr-inbox-service.js");
+const teamsSvc = await import("../services/review-teams-service.js");
 
 describe("pr-inbox routes", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -132,5 +150,50 @@ describe("pr-inbox routes", () => {
       payload: { prUrl: url, action: "rerun_checks" },
     });
     expect(res.statusCode).toBe(502);
+  });
+
+  it("GET teams returns the user's teams, what is ticked and why they can't be listed", async () => {
+    const app = await buildRouteTestApp(prInboxRoutes);
+    const state = {
+      teams: [{ slug: "acme/int", name: "Integrations", org: "acme" }],
+      selected: ["acme/int"],
+      unavailable: null,
+    };
+    getReviewTeamsState.mockResolvedValueOnce(state);
+    const res = await app.inject({ method: "GET", url: "/api/pr-inbox/teams" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(state);
+    expect(getReviewTeamsState).toHaveBeenCalledWith("user-1");
+
+    const none = {
+      teams: [],
+      selected: [],
+      unavailable: { reason: "no_own_token", message: "Link GitHub" },
+    };
+    getReviewTeamsState.mockResolvedValueOnce(none);
+    const res2 = await app.inject({ method: "GET", url: "/api/pr-inbox/teams" });
+    expect(res2.json()).toEqual(none);
+  });
+
+  it("PUT teams saves the ticked teams and maps a bad one to 400", async () => {
+    const app = await buildRouteTestApp(prInboxRoutes);
+    setReviewTeams.mockResolvedValueOnce(["acme/int"]);
+    const res = await app.inject({
+      method: "PUT",
+      url: "/api/pr-inbox/teams",
+      payload: { teams: ["Acme/Int"] },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ selected: ["acme/int"] });
+    expect(setReviewTeams).toHaveBeenCalledWith("user-1", ["Acme/Int"]);
+
+    setReviewTeams.mockRejectedValueOnce(new teamsSvc.ReviewTeamsError("invalid_team", "bad team"));
+    const bad = await app.inject({
+      method: "PUT",
+      url: "/api/pr-inbox/teams",
+      payload: { teams: ["int"] },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: "bad team" });
   });
 });

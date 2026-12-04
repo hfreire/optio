@@ -2217,6 +2217,9 @@ function EventConfig({
               </div>
             )}
             {type === "github" && listField("repos", "Only these repos", "owner/name, owner/other")}
+            {type === "github" &&
+              events.includes("review_requested") &&
+              listField("teams", "Also when these teams are asked", "acme/backend, acme/int")}
             {type === "gitlab" &&
               listField("projects", "Only these projects", "group/project, group/other")}
             {type === "linear" && listField("teams", "Only these teams", "ENG, OPS")}
