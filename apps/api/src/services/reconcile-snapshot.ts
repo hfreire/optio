@@ -596,6 +596,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
       autoSubmitOnReady: false, // read below
       autoReviewAllowed: false, // read below
       maxAutoRereviews: rereviewCap,
+      waitForCi: true, // read below
     }),
     status: await buildPrReviewStatus(row),
   };
@@ -628,6 +629,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
     ...run.spec,
     autoSubmitOnReady,
     autoReviewAllowed: prResult?.autoReviewAllowed ?? false,
+    waitForCi: repoRowFull[0]?.externalReviewWaitForCi ?? true,
   };
   const runWithAuto: Run = { ...run, spec: specWithAuto };
 
@@ -682,7 +684,10 @@ async function loadActiveReviewRun(prReviewId: string) {
 
 function buildPrReviewSpec(
   row: typeof prReviews.$inferSelect,
-  extras: { autoSubmitOnReady: boolean; maxAutoRereviews: number; autoReviewAllowed: boolean },
+  extras: Pick<
+    PrReviewRunSpec,
+    "autoSubmitOnReady" | "maxAutoRereviews" | "autoReviewAllowed" | "waitForCi"
+  >,
 ): PrReviewRunSpec {
   return {
     prUrl: row.prUrl,
@@ -698,6 +703,7 @@ function buildPrReviewSpec(
     autoSubmitOnReady: extras.autoSubmitOnReady,
     maxAutoRereviews: extras.maxAutoRereviews,
     autoReviewAllowed: extras.autoReviewAllowed,
+    waitForCi: extras.waitForCi,
   };
 }
 
@@ -744,10 +750,13 @@ async function loadPrStatusForReview(
   if (!prData) return null;
 
   const [checkRuns, reviews] = await Promise.all([
-    platform.getCIChecks(ri, prData.headSha).catch(() => []),
+    platform.getCIChecks(ri, prData.headSha).catch((err) => {
+      logger.warn({ err, prUrl: row.prUrl }, "could not read the PR's checks");
+      return null;
+    }),
     readPrReviews(platform, ri, parsed.prNumber, prData),
   ]);
-  const checksStatus = determineCheckStatus(checkRuns);
+  const checksStatus = checkRuns ? determineCheckStatus(checkRuns) : "pending";
   const reviewResult = determineReviewStatus(reviews);
 
   const pr: PrStatus = {

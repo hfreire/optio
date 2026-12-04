@@ -170,7 +170,7 @@ export async function sweepExternalPrs(): Promise<void> {
             if (existing.userEngaged) {
               // But still advance waiting_ci if CI has cleared.
               if (existing.state === PrReviewState.WAITING_CI) {
-                const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+                const checks = await platform.getCIChecks(ri, pr.headSha);
                 const status = determineCheckStatus(checks);
                 if (status !== "pending") {
                   await launchPrReview({
@@ -188,7 +188,7 @@ export async function sweepExternalPrs(): Promise<void> {
             // Waiting on CI — promote when CI clears.
             if (existing.state === PrReviewState.WAITING_CI) {
               if (existing.origin === "auto" && !(await passesReviewFilters(pr, filters))) continue;
-              const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+              const checks = await platform.getCIChecks(ri, pr.headSha);
               const status = determineCheckStatus(checks);
               if (status !== "pending") {
                 await launchPrReview({
@@ -206,6 +206,10 @@ export async function sweepExternalPrs(): Promise<void> {
             if (pr.headSha && pr.headSha !== existing.headSha) {
               if (!(await passesReviewFilters(pr, filters))) continue;
               if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
+              if (repo.externalReviewWaitForCi) {
+                const checks = await platform.getCIChecks(ri, pr.headSha);
+                if (determineCheckStatus(checks) === "pending") continue;
+              }
               await launchPrReview({
                 launchReason: "new_commits",
                 prUrl: pr.url,
@@ -235,7 +239,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
           let startInWaitingCi = false;
           if (repo.externalReviewWaitForCi) {
-            const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
+            const checks = await platform.getCIChecks(ri, pr.headSha);
             const status = determineCheckStatus(checks);
             if (status === "pending") startInWaitingCi = true;
           }

@@ -180,6 +180,8 @@ export interface PrReviewRunSpec {
   maxAutoRereviews: number;
   /** The repo's review filters admit this PR; false while the PR can't be read. */
   autoReviewAllowed: boolean;
+  /** Automatic reviews wait until the PR's checks finish. */
+  waitForCi: boolean;
 }
 
 export interface PrReviewRunStatus {

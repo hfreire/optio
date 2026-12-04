@@ -56,6 +56,7 @@ function world(
         autoSubmitOnReady: false,
         maxAutoRereviews: 3,
         autoReviewAllowed: true,
+        waitForCi: true,
         ...spec,
       },
       status,
@@ -140,6 +141,50 @@ describe("reconcilePrReview — ready and stale drafts keep their rules", () => 
       kind: "noop",
       reason: "stale_awaiting_user",
     });
+  });
+});
+
+describe("reconcilePrReview — new commits whose checks are still running", () => {
+  const pending = (state: PrReviewState, spec: Partial<PrReviewRunSpec> = {}): WorldSnapshot => {
+    const snapshot = world(state, spec);
+    return { ...snapshot, pr: snapshot.pr && { ...snapshot.pr, checksStatus: "pending" } };
+  };
+
+  it("leaves a submitted review as it is until they finish", () => {
+    expect(reconcilePrReview(pending(PrReviewState.SUBMITTED))).toMatchObject({ kind: "noop" });
+  });
+
+  it("marks a ready draft stale so it isn't posted", () => {
+    expect(
+      reconcilePrReview(pending(PrReviewState.READY, { autoSubmitOnReady: true })),
+    ).toMatchObject({ kind: "markStale" });
+  });
+
+  it("leaves a stale draft alone until they finish", () => {
+    expect(reconcilePrReview(pending(PrReviewState.STALE))).toMatchObject({ kind: "noop" });
+  });
+
+  it.each([PrReviewState.SUBMITTED, PrReviewState.READY, PrReviewState.STALE])(
+    "re-reviews a %s review right away when the repo doesn't wait for CI",
+    (state) => {
+      expect(reconcilePrReview(pending(state, { waitForCi: false }))).toMatchObject({
+        kind: "launchReviewRun",
+        runKind: "rereview",
+      });
+    },
+  );
+});
+
+describe("reconcilePrReview — a first review while checks run", () => {
+  it.each([
+    [PrReviewState.QUEUED, true, "transition"],
+    [PrReviewState.WAITING_CI, true, "noop"],
+    [PrReviewState.QUEUED, false, "launchReviewRun"],
+    [PrReviewState.WAITING_CI, false, "launchReviewRun"],
+  ])("%s with waitForCi %s: %s", (state, waitForCi, kind) => {
+    const snapshot = world(state, { waitForCi });
+    const pr = snapshot.pr && { ...snapshot.pr, checksStatus: "pending" as const };
+    expect(reconcilePrReview({ ...snapshot, pr })).toMatchObject({ kind });
   });
 });
 

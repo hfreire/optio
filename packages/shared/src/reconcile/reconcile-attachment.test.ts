@@ -557,6 +557,7 @@ function reviewRun(status: Partial<PrReviewRunStatus>): Run {
       autoSubmitOnReady: false,
       maxAutoRereviews: 3,
       autoReviewAllowed: true,
+      waitForCi: true,
     },
     status: {
       state: PrReviewState.REVIEWING,

@@ -6,13 +6,14 @@ import { prReviewRuns, prReviews, repos } from "../db/schema.js";
 import { insertRepo, insertWorkspace } from "../test-utils/integration/fixtures.js";
 
 const getPullRequest = vi.fn();
+const getCIChecks = vi.fn(async () => []);
 vi.mock("./git-token-service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./git-token-service.js")>()),
   getGitPlatformForRepo: vi.fn(async () => ({
     platform: {
       type: "github",
       getPullRequest,
-      getCIChecks: vi.fn(async () => []),
+      getCIChecks,
       getReviews: vi.fn(async () => []),
       listReviewThreads: vi.fn(async () => ({ viewerLogin: "optio-bot", threads: [] })),
     },
@@ -110,6 +111,21 @@ describe("autoReviewAllowed", () => {
     const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
     expect(snapshot?.run.spec).toMatchObject({ autoReviewAllowed: false });
   });
+});
+
+it.each([true, false])("waitForCi follows the repo's setting: %s", async (waits) => {
+  await db.update(repos).set({ externalReviewWaitForCi: waits });
+  const review = await insertReview();
+  const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
+  expect(snapshot?.run.spec).toMatchObject({ waitForCi: waits });
+});
+
+it("counts checks that can't be read as still running", async () => {
+  getPullRequest.mockResolvedValue({ number: 1, state: "open", headSha: "new", labels: [] });
+  getCIChecks.mockRejectedValueOnce(new Error("GitHub is down"));
+  const review = await insertReview();
+  const snapshot = await buildWorldSnapshot({ kind: "pr-review", id: review.id });
+  expect(snapshot?.pr).toMatchObject({ checksStatus: "pending" });
 });
 
 describe("run kind", () => {
