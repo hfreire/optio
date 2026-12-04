@@ -179,7 +179,7 @@ async function fetchPrContext(
   return out;
 }
 
-export function reviewContextFileContent(ctx: {
+function reviewContextFileContent(ctx: {
   prNumber: number;
   prUrl: string;
   prTitle: string;
