@@ -33,6 +33,7 @@ import {
   releaseHeldThreads,
   threadsAwaitingFollowUp,
 } from "../services/pr-review-thread-actions.js";
+import { countAutoRereviews, maxAutoRereviews } from "../services/auto-rereview-cap.js";
 import { passesReviewFilters } from "../services/external-review-filters.js";
 import { logger } from "../logger.js";
 import { getBullMQOptions } from "../services/redis-config.js";
@@ -186,6 +187,7 @@ export async function sweepExternalPrs(): Promise<void> {
             // New commits — spawn a rereview.
             if (pr.headSha && pr.headSha !== existing.headSha) {
               if (!(await passesReviewFilters(pr, filters))) continue;
+              if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
               await launchPrReview({
                 prUrl: pr.url,
                 workspaceId: repo.workspaceId ?? undefined,

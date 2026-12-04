@@ -1227,6 +1227,7 @@ describe("reconcile-executor — reattach and requeueRun", () => {
       expect(mockSubmitReview).toHaveBeenCalledWith(expect.any(String), undefined, {
         unattended: true,
         resolveThreads: true,
+        automatic: true,
       });
     });
 

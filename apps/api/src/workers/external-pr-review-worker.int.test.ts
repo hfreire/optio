@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { GitPlatform, PullRequest, ReviewThreadInfo } from "@optio/shared";
 import { db } from "../db/client.js";
-import { prReviewRuns, prReviews, repos } from "../db/schema.js";
+import { prReviewEvents, prReviewRuns, prReviews, repos } from "../db/schema.js";
 import { insertRepo } from "../test-utils/integration/fixtures.js";
 
 const launchPrReview = vi.fn(async () => ({ review: {}, run: {} }));
@@ -278,5 +278,25 @@ describe("review filters on a PR Optio already reviewed", () => {
     await submittedReview({ state: "stale" });
     await sweepExternalPrs();
     expect(launchPrReview).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("cap on automatic re-reviews", () => {
+  it.each([
+    [1, 1],
+    [2, 0],
+  ])("after %i of 2, a new push starts %i", async (used, launches) => {
+    await db.update(repos).set({ maxAutoResumes: 2 });
+    prs = [openPr({ headSha: "def" })];
+    const review = await submittedReview({ state: "stale" });
+    await db.insert(prReviewEvents).values(
+      Array.from({ length: used }, () => ({
+        prReviewId: review.id,
+        toState: "reviewing" as const,
+        trigger: "auto_rereview",
+      })),
+    );
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledTimes(launches);
   });
 });

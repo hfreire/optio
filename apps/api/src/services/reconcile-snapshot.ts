@@ -1,3 +1,4 @@
+import { countAutoRereviews, maxAutoRereviews } from "./auto-rereview-cap.js";
 import { passesReviewFilters } from "./external-review-filters.js";
 import { readPrReviews } from "./pr-review-state.js";
 import { awaitsPerson } from "./pr-review-thread-actions.js";
@@ -11,7 +12,6 @@ import {
   taskEvents,
   prReviews,
   prReviewRuns,
-  prReviewEvents,
   persistentAgents,
   persistentAgentMessages,
   agentPods,
@@ -587,7 +587,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
   if (!row) return null;
 
   const repoConfig = await loadRepoSettings(row.repoUrl, row.workspaceId ?? null);
-  const maxAutoRereviews = repoConfig?.maxAutoResumes ?? parseIntEnv("OPTIO_MAX_AUTO_RESUMES", 10);
+  const rereviewCap = maxAutoRereviews(repoConfig);
 
   const run: Run = {
     kind: "pr-review",
@@ -595,7 +595,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
     spec: buildPrReviewSpec(row, {
       autoSubmitOnReady: false, // read below
       autoReviewAllowed: false, // read below
-      maxAutoRereviews,
+      maxAutoRereviews: rereviewCap,
     }),
     status: await buildPrReviewStatus(row),
   };
@@ -621,7 +621,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
       readErrors.push({ source: "pr", message: String(err) });
       return null;
     }),
-    countRecentAutoRereviews(row.id).catch(() => 0),
+    countAutoRereviews(row.id).catch(() => 0),
     loadActiveReviewRun(row.id),
   ]);
   const specWithAuto: PrReviewRunSpec = {
@@ -654,7 +654,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
       offPeakOnly: false,
       offPeakActive: false,
       hasReviewSubtask: false,
-      maxAutoResumes: maxAutoRereviews,
+      maxAutoResumes: rereviewCap,
       recentAutoResumeCount: recentAutoRereviewCount,
     },
     readErrors,
@@ -763,23 +763,6 @@ async function loadPrStatusForReview(
     headSha: prData.headSha ?? null,
   };
   return { pr, autoReviewAllowed: await passesReviewFilters(prData, filters) };
-}
-
-async function countRecentAutoRereviews(prReviewId: string): Promise<number> {
-  const [{ count }] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(prReviewEvents)
-    .where(
-      sql`${prReviewEvents.prReviewId} = ${prReviewId}
-        AND ${prReviewEvents.trigger} LIKE 'auto_rereview_%'
-        AND ${prReviewEvents.createdAt} > COALESCE(
-          (SELECT MAX(e2.created_at) FROM pr_review_events e2
-           WHERE e2.pr_review_id = ${prReviewId}
-           AND e2.trigger IN ('user_rereview', 'user_submit', 'user_relaunch', 'user_cancel')),
-          '1970-01-01'::timestamptz
-        )`,
-    );
-  return Number(count);
 }
 
 // ── Persistent Agent snapshot ──────────────────────────────────────────────

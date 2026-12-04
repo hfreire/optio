@@ -1,3 +1,4 @@
+import type { RereviewTrigger } from "./auto-rereview-cap.js";
 import { readPrConversation } from "./pr-conversation.js";
 /**
  * PR Review service — operates on the `pr_reviews` primitive.
@@ -557,6 +558,7 @@ export async function launchPrReview(input: LaunchPrReviewInput) {
     prContext,
     repoConfig,
     createdBy: input.createdBy,
+    rereviewTrigger: origin === "auto" ? "auto_rereview" : "user_rereview",
   });
 
   return { review, run };
@@ -611,6 +613,8 @@ export async function enqueueReviewRun(
     prContext?: Awaited<ReturnType<typeof fetchPrContext>>;
     repoConfig?: RepoConfigLike;
     createdBy?: string;
+    /** Who asked for a re-review: Optio's own count towards the cap, a person's restart it. */
+    rereviewTrigger?: RereviewTrigger;
   },
 ): Promise<PrReviewRun> {
   if (opts.id) {
@@ -768,9 +772,8 @@ export async function enqueueReviewRun(
 
   // Ensure parent state reflects that a run is in flight.
   if (review.state !== PrReviewState.REVIEWING) {
-    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, `launch_${runKind}`, {
-      runId: run.id,
-    });
+    const trigger = (runKind === "rereview" && opts.rereviewTrigger) || `launch_${runKind}`;
+    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, trigger, { runId: run.id });
   }
   // A new draft gets a fresh auto-submit budget.
   await db
@@ -930,7 +933,11 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
     !(drafted && awaitsPerson(drafted))
   ) {
     try {
-      await submitReview(review.id, undefined, { unattended: true, resolveThreads: true });
+      await submitReview(review.id, undefined, {
+        unattended: true,
+        resolveThreads: true,
+        automatic: true,
+      });
       await db
         .update(prReviews)
         .set({ autoSubmitted: true, updatedAt: new Date() })
@@ -1111,7 +1118,13 @@ async function releaseSubmit(id: string): Promise<void> {
 export async function submitReview(
   id: string,
   userId?: string,
-  opts: { unattended?: boolean; resolveThreads?: boolean; followUp?: boolean } = {},
+  opts: {
+    unattended?: boolean;
+    resolveThreads?: boolean;
+    followUp?: boolean;
+    /** Optio posts by itself; `unattended` alone also covers a controller's submit. */
+    automatic?: boolean;
+  } = {},
 ): Promise<{
   review: PrReview;
   reviewUrl?: string;
@@ -1195,7 +1208,7 @@ async function isOwnPullRequest(
 async function postReview(
   review: PrReview,
   userId: string | undefined,
-  opts: { unattended?: boolean; resolveThreads?: boolean },
+  opts: { unattended?: boolean; resolveThreads?: boolean; automatic?: boolean },
 ): Promise<{
   review: PrReview;
   reviewUrl?: string;
@@ -1292,9 +1305,12 @@ async function postReview(
       ...(review.origin === "auto" ? { userEngaged: false } : {}),
     })
     .where(eq(prReviews.id, id));
-  const updated = await transitionPrReview(id, PrReviewState.SUBMITTED, "user_submit", {
-    userId,
-  });
+  const updated = await transitionPrReview(
+    id,
+    PrReviewState.SUBMITTED,
+    opts.automatic ? "auto_submit" : "user_submit",
+    { userId },
+  );
 
   return { review: withProgress(updated ?? review), reviewUrl, threadActionResults };
 }
@@ -1318,6 +1334,7 @@ export async function reReview(
 
   const run = await enqueueReviewRun(id, "rereview", {
     createdBy: userId,
+    rereviewTrigger: "user_rereview",
     ...(runId ? { id: runId } : {}),
   });
   const [fresh] = await db.select().from(prReviews).where(eq(prReviews.id, id));
