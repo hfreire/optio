@@ -137,6 +137,12 @@ proxy must forward the run's own `Authorization` header to Anthropic. Agents can
 key, so limit it to models that need the caller's token. Runs with their own key, base URL or
 model provider are unchanged, and so are older session chats that have no agent runtime set.
 
+The proxy can also hold the subscription token and add it itself, so Optio stores none. Set the
+`CLAUDE_AUTH_MODE` secret to `api-key` and `ANTHROPIC_API_KEY` to `held-by-gateway`. Optio checks a
+new key against Anthropic and reports this one as invalid; it is saved anyway. The virtual key is
+then enough to use the subscription, and anyone who can start a run can do so. Session chats that
+have no agent runtime set stop working.
+
 **Model picker.** The picker lists Claude models from `GET /v1/models`. When an
 `ANTHROPIC_BASE_URL` **secret** is set next to `ANTHROPIC_API_KEY`, the API asks the gateway
 for that list instead of `api.anthropic.com`, so the picker shows what the agents can run. The

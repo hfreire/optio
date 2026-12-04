@@ -62,7 +62,7 @@ async function startReview(repoUrl: string, marker: string): Promise<void> {
     SELECT workspace_id FROM repos WHERE repo_url = ${repoUrl}`;
   const [review] = await sql<Array<{ id: string }>>`
     INSERT INTO pr_reviews (pr_url, pr_number, repo_owner, repo_name, repo_url, head_sha, state, workspace_id)
-    VALUES (${`${repoUrl}/pull/1`}, 1, 'e2e-org', ${repoUrl.split("/").pop()!}, ${repoUrl}, 'deadbeef', 'reviewing', ${repo.workspace_id})
+    VALUES (${`${repoUrl}/pull/${marker}`}, 1, 'e2e-org', ${repoUrl.split("/").pop()!}, ${repoUrl}, 'deadbeef', 'reviewing', ${repo.workspace_id})
     RETURNING id`;
   const [run] = await sql<Array<{ id: string }>>`
     INSERT INTO pr_review_runs (pr_review_id, kind, state, prompt, metadata)
@@ -180,6 +180,21 @@ describe("Claude subscription gateway", () => {
       const marker = `own-url-${kind.toLowerCase().replace(/ /g, "-")}`;
       await start(OWN_URL_REPO, marker);
       expect(await scriptOf(marker)).not.toContain(GATEWAY);
+    },
+    90_000,
+  );
+
+  it.each(starters)(
+    "sends a %s through a gateway that holds the token",
+    async (kind, start) => {
+      await storeSecret("CLAUDE_AUTH_MODE", "api-key");
+      await storeSecret("ANTHROPIC_API_KEY", "held-by-gateway");
+      const marker = `held-token-${kind.toLowerCase().replace(/ /g, "-")}`;
+      await start(marker);
+      const script = await scriptOf(marker);
+      expect(script).toContain(`export ANTHROPIC_BASE_URL='${GATEWAY}'`);
+      expect(script).toContain(`export ANTHROPIC_CUSTOM_HEADERS='${HEADERS}'`);
+      expect(script).not.toContain("e2e-dummy-oauth");
     },
     90_000,
   );

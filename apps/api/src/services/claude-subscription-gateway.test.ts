@@ -19,6 +19,12 @@ describe("claudeSubscriptionGatewayEnv", () => {
     });
   });
 
+  it("sends a run whose API key says the gateway holds the token", () => {
+    expect(
+      claudeSubscriptionGatewayEnv("claude-code", { ANTHROPIC_API_KEY: "held-by-gateway" }),
+    ).toEqual({ ANTHROPIC_BASE_URL: GATEWAY, ANTHROPIC_CUSTOM_HEADERS: HEADERS });
+  });
+
   it("works with a gateway that needs no headers", () => {
     vi.stubEnv("OPTIO_CLAUDE_SUBSCRIPTION_HEADERS", "");
     expect(claudeSubscriptionGatewayEnv("claude-code", subscription)).toEqual({
@@ -42,7 +48,8 @@ describe("claudeSubscriptionGatewayEnv", () => {
 
   it.each([
     ["no subscription token", "claude-code", {}],
-    ["an API key", "claude-code", { ...subscription, ANTHROPIC_API_KEY: "k" }],
+    ["an API key", "claude-code", { ANTHROPIC_API_KEY: "k" }],
+    ["both an API key and a token", "claude-code", { ...subscription, ANTHROPIC_API_KEY: "k" }],
     ["a gateway token", "claude-code", { ...subscription, ANTHROPIC_AUTH_TOKEN: "t" }],
     ["its own base URL", "claude-code", { ...subscription, ANTHROPIC_BASE_URL: "http://other" }],
     ["Bedrock", "claude-code", { ...subscription, CLAUDE_CODE_USE_BEDROCK: "1" }],
