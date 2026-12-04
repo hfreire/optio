@@ -263,6 +263,25 @@ describe("review filters on a PR Optio already reviewed", () => {
     expect(launchPrReview).toHaveBeenCalledTimes(1);
   });
 
+  it("waits for the new checks when commits arrive while it waits for CI", async () => {
+    prs = [openPr({ headSha: "def" })];
+    await submittedReview({ state: "waiting_ci" });
+    vi.mocked(platform.getCIChecks).mockResolvedValueOnce([
+      { name: "build", status: "in_progress", conclusion: null },
+    ]);
+    await sweepExternalPrs();
+    expect(platform.getCIChecks).toHaveBeenLastCalledWith(expect.anything(), "def");
+    expect(launchPrReview).not.toHaveBeenCalled();
+
+    vi.mocked(platform.getCIChecks).mockResolvedValueOnce([
+      { name: "build", status: "completed", conclusion: "success" },
+    ]);
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({ launchReason: "ci_finished" }),
+    );
+  });
+
   it("still answers replies on a PR turned back into a draft", async () => {
     prs = [openPr({ draft: true })];
     threads = [repliedThread];

@@ -185,20 +185,6 @@ export async function sweepExternalPrs(): Promise<void> {
               continue;
             }
 
-            // New commits — spawn a rereview.
-            if (pr.headSha && pr.headSha !== existing.headSha) {
-              if (!(await passesReviewFilters(pr, filters))) continue;
-              if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
-              await launchPrReview({
-                launchReason: "new_commits",
-                prUrl: pr.url,
-                workspaceId: repo.workspaceId ?? undefined,
-                origin: "auto",
-                seenVersion: existing.updatedAt,
-              });
-              continue;
-            }
-
             // Waiting on CI — promote when CI clears.
             if (existing.state === PrReviewState.WAITING_CI) {
               if (existing.origin === "auto" && !(await passesReviewFilters(pr, filters))) continue;
@@ -213,6 +199,20 @@ export async function sweepExternalPrs(): Promise<void> {
                   seenVersion: existing.updatedAt,
                 });
               }
+              continue;
+            }
+
+            // New commits — spawn a rereview.
+            if (pr.headSha && pr.headSha !== existing.headSha) {
+              if (!(await passesReviewFilters(pr, filters))) continue;
+              if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
+              await launchPrReview({
+                launchReason: "new_commits",
+                prUrl: pr.url,
+                workspaceId: repo.workspaceId ?? undefined,
+                origin: "auto",
+                seenVersion: existing.updatedAt,
+              });
               continue;
             }
 
