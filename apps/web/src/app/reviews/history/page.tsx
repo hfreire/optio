@@ -14,6 +14,7 @@ import { StateBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelEmpty } from "@/components/ui/panel";
 import { SearchField } from "@/components/ui/search-field";
+import { LAUNCH_REASONS } from "@/lib/review-launch-reasons";
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils";
 
 const PAGE_SIZE = 50;
@@ -162,6 +163,7 @@ export default function ReviewHistoryPage() {
 
 function RunRow({ run }: { run: PrReviewRunSummary }) {
   const verdict = run.verdict ? VERDICTS[run.verdict] : undefined;
+  const reason = run.launchReason ? LAUNCH_REASONS[run.launchReason] : undefined;
   const running = run.state === "running";
   const when = running && run.lastActivityAt ? run.lastActivityAt : run.createdAt;
   const prHref = /^https?:/.test(run.prUrl) ? run.prUrl : `https://${run.prUrl}`;
@@ -188,6 +190,14 @@ function RunRow({ run }: { run: PrReviewRunSummary }) {
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
           <span className="text-text">{KINDS[run.kind] ?? run.kind}</span>
+          {reason && (
+            <>
+              <span aria-hidden className="text-text-muted/40">
+                ·
+              </span>
+              <span>{reason}</span>
+            </>
+          )}
           <span aria-hidden className="text-text-muted/40">
             ·
           </span>

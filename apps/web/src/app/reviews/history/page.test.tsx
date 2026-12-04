@@ -21,6 +21,7 @@ function run(overrides: Partial<PrReviewRunSummary>): PrReviewRunSummary {
     repoOwner: "acme",
     repoName: "web",
     kind: "initial",
+    launchReason: null,
     state: "completed",
     verdict: null,
     costUsd: null,
@@ -46,7 +47,14 @@ describe("Pull request history", () => {
   it("shows a finished run's type, result, duration and cost, linked to its review", async () => {
     listRecentReviewRuns.mockResolvedValue({
       repos: [],
-      runs: [run({ kind: "rereview", verdict: "request_changes", costUsd: "1.2345" })],
+      runs: [
+        run({
+          kind: "rereview",
+          launchReason: "new_commits",
+          verdict: "request_changes",
+          costUsd: "1.2345",
+        }),
+      ],
     });
     render(<ReviewHistoryPage />);
     const row = await screen.findByTestId("review-run");
@@ -59,6 +67,7 @@ describe("Pull request history", () => {
       "#7",
       "acme/web",
       "Re-review",
+      "New commits",
       "Changes requested",
       "8m",
       "$1.23",

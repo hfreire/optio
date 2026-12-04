@@ -1,7 +1,8 @@
 /** The PR details a review run keeps, so past reviews can be listed and searched by them. */
 import { expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { prReviews } from "../db/schema.js";
+import { prReviewRuns, prReviews } from "../db/schema.js";
 import { insertRepo } from "../test-utils/integration/fixtures.js";
 
 vi.mock("./git-token-service.js", async (importOriginal) => ({
@@ -41,6 +42,13 @@ it("keeps the PR's title and author", async () => {
 
   const run = await enqueueReviewRun(review.id, "initial", {});
   expect(run.metadata).toMatchObject({ prTitle: "chore: bump eslint", prAuthor: "renovate[bot]" });
+  await db
+    .update(prReviewRuns)
+    .set({ metadata: { ...run.metadata, launchReason: "new_commits" } })
+    .where(eq(prReviewRuns.id, run.id));
   const [listed] = await listRecentReviewRuns({ repoUrl, limit: 1 });
-  expect(listed.prTitle).toBe("chore: bump eslint");
+  expect(listed).toMatchObject({
+    prTitle: "chore: bump eslint",
+    launchReason: "new_commits",
+  });
 });

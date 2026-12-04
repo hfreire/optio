@@ -719,6 +719,7 @@ export async function listRecentReviewRuns(input: {
       repoOwner: prReviews.repoOwner,
       repoName: prReviews.repoName,
       kind: prReviewRuns.kind,
+      launchReason: sql<string | null>`${prReviewRuns.metadata}->>'launchReason'`,
       state: prReviewRuns.state,
       verdict: sql<string | null>`${prReviewRuns.metadata}->>'verdict'`,
       costUsd: prReviewRuns.costUsd,
