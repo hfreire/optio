@@ -694,6 +694,40 @@ export async function listPrReviewRuns(prReviewId: string): Promise<PrReviewRun[
     .orderBy(desc(prReviewRuns.createdAt));
 }
 
+/** Unfinished runs first, then the newest; chat turns are not reviews and are left out. */
+export async function listRecentReviewRuns(input: { workspaceId?: string | null; limit: number }) {
+  return db
+    .select({
+      id: prReviewRuns.id,
+      prReviewId: prReviewRuns.prReviewId,
+      prNumber: prReviews.prNumber,
+      repoOwner: prReviews.repoOwner,
+      repoName: prReviews.repoName,
+      kind: prReviewRuns.kind,
+      state: prReviewRuns.state,
+      verdict: sql<string | null>`${prReviewRuns.metadata}->>'verdict'`,
+      costUsd: prReviewRuns.costUsd,
+      errorMessage: prReviewRuns.errorMessage,
+      createdAt: prReviewRuns.createdAt,
+      startedAt: prReviewRuns.startedAt,
+      completedAt: prReviewRuns.completedAt,
+      lastActivityAt: prReviewRuns.lastActivityAt,
+    })
+    .from(prReviewRuns)
+    .innerJoin(prReviews, eq(prReviewRuns.prReviewId, prReviews.id))
+    .where(
+      and(
+        sql`${prReviewRuns.kind} <> 'chat'`,
+        input.workspaceId ? eq(prReviews.workspaceId, input.workspaceId) : undefined,
+      ),
+    )
+    .orderBy(
+      desc(sql`${prReviewRuns.state} IN ('queued', 'provisioning', 'running')`),
+      desc(prReviewRuns.createdAt),
+    )
+    .limit(input.limit);
+}
+
 export async function getLatestRun(prReviewId: string): Promise<PrReviewRun | null> {
   const [run] = await db
     .select()
@@ -758,6 +792,14 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
     }
   }
 
+  if (updates.verdict && ["initial", "rereview"].includes(run.kind)) {
+    await db
+      .update(prReviewRuns)
+      .set({
+        metadata: sql`COALESCE(${prReviewRuns.metadata}, '{}'::jsonb) || ${JSON.stringify({ verdict: updates.verdict })}::jsonb`,
+      })
+      .where(eq(prReviewRuns.id, run.id));
+  }
   await db.update(prReviews).set(updates).where(eq(prReviews.id, review.id));
   await transitionPrReview(review.id, PrReviewState.READY, "agent_drafted", { runId });
 

@@ -6,6 +6,7 @@ import { GitHubApiError } from "../services/git-platform/github.js";
 const mockLaunchPrReview = vi.fn();
 const mockGetPrReview = vi.fn();
 const mockListPrReviewRuns = vi.fn();
+const mockListRecentReviewRuns = vi.fn();
 const mockGetLatestRun = vi.fn();
 const mockUpdatePrReviewDraft = vi.fn();
 const mockSubmitReview = vi.fn();
@@ -19,6 +20,7 @@ vi.mock("../services/pr-review-service.js", () => ({
   launchPrReview: (...args: unknown[]) => mockLaunchPrReview(...args),
   getPrReview: (...args: unknown[]) => mockGetPrReview(...args),
   listPrReviewRuns: (...args: unknown[]) => mockListPrReviewRuns(...args),
+  listRecentReviewRuns: (...args: unknown[]) => mockListRecentReviewRuns(...args),
   getLatestRun: (...args: unknown[]) => mockGetLatestRun(...args),
   updatePrReviewDraft: (...args: unknown[]) => mockUpdatePrReviewDraft(...args),
   submitReview: (...args: unknown[]) => mockSubmitReview(...args),
@@ -92,6 +94,22 @@ describe("POST /api/pr-reviews", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: "Could not parse PR URL" });
+  });
+});
+
+describe("GET /api/pr-review-runs", () => {
+  it("lists the caller's workspace's runs", async () => {
+    vi.clearAllMocks();
+    mockListRecentReviewRuns.mockResolvedValue([]);
+    const app = await buildRouteTestApp(prReviewRoutes);
+
+    const res = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=20" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ runs: [] });
+    expect(mockListRecentReviewRuns).toHaveBeenCalledWith({ workspaceId: "ws-1", limit: 20 });
+
+    const tooMany = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=501" });
+    expect(tooMany.statusCode).toBe(400);
   });
 });
 

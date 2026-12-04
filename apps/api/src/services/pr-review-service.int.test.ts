@@ -7,7 +7,13 @@ import { describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { prReviewRuns, prReviews } from "../db/schema.js";
-import { findReviewByUrl, getPrStatus, mergePr, parseReviewOutput } from "./pr-review-service.js";
+import {
+  findReviewByUrl,
+  getPrStatus,
+  listRecentReviewRuns,
+  mergePr,
+  parseReviewOutput,
+} from "./pr-review-service.js";
 import { insertRepo, insertWorkspace } from "../test-utils/integration/fixtures.js";
 
 async function insertReview(prUrl: string, state: string, updatedAt: Date) {
@@ -60,6 +66,63 @@ describe("findReviewByUrl", () => {
       return /pr_reviews_active_pr_url_key/.test(cause?.message ?? (err as Error).message);
     });
     await db.execute(sql`DELETE FROM "pr_reviews" WHERE "pr_url" = ${url}`);
+  });
+});
+
+describe("listRecentReviewRuns", () => {
+  async function insertRun(
+    prReviewId: string,
+    kind: string,
+    state: "queued" | "running" | "completed" | "failed",
+    minutesAgo: number,
+  ) {
+    const [row] = await db
+      .insert(prReviewRuns)
+      .values({ prReviewId, kind, state, createdAt: new Date(Date.now() - minutesAgo * 60_000) })
+      .returning();
+    return row.id;
+  }
+
+  async function reviewIn(workspaceId: string, prUrl: string) {
+    const review = await insertReview(prUrl, "ready", new Date());
+    await db.update(prReviews).set({ workspaceId }).where(eq(prReviews.id, review.id));
+    return review.id;
+  }
+
+  it("puts unfinished runs first, then the newest, within the workspace and limit", async () => {
+    const own = await insertWorkspace();
+    const other = await insertWorkspace();
+    const a = await reviewIn(own.id, "https://github.com/o/r/pull/20");
+    const b = await reviewIn(own.id, "https://github.com/o/r/pull/21");
+    const foreign = await reviewIn(other.id, "https://github.com/o/r/pull/22");
+    const old = await insertRun(a, "initial", "completed", 60);
+    const running = await insertRun(b, "initial", "running", 30);
+    const queued = await insertRun(b, "rereview", "queued", 40);
+    const recent = await insertRun(a, "rereview", "failed", 10);
+    await insertRun(a, "chat", "completed", 5);
+    await insertRun(foreign, "initial", "running", 1);
+
+    const runs = await listRecentReviewRuns({ workspaceId: own.id, limit: 10 });
+    expect(runs.map((r) => r.id)).toEqual([running, queued, recent, old]);
+    expect(runs[0]).toMatchObject({ prReviewId: b, repoOwner: "o", repoName: "r", prNumber: 7 });
+
+    const limited = await listRecentReviewRuns({ workspaceId: own.id, limit: 2 });
+    expect(limited.map((r) => r.id)).toEqual([running, queued]);
+  });
+
+  it("shows each run the verdict it drafted, and none on a run that drafted none", async () => {
+    const own = await insertWorkspace();
+    const review = await reviewIn(own.id, "https://github.com/o/r/pull/23");
+    const first = await insertRun(review, "initial", "completed", 60);
+    const second = await insertRun(review, "rereview", "completed", 30);
+    await parseReviewOutput(first, JSON.stringify({ verdict: "request_changes", summary: "Bug." }));
+    await parseReviewOutput(second, "no draft");
+
+    const runs = await listRecentReviewRuns({ workspaceId: own.id, limit: 10 });
+    expect(runs.map((r) => [r.id, r.verdict])).toEqual([
+      [second, null],
+      [first, "request_changes"],
+    ]);
   });
 });
 
