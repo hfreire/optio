@@ -175,6 +175,19 @@ describe("reconcilePrReview — new commits whose checks are still running", () 
   );
 });
 
+describe("reconcilePrReview — a first review while checks run", () => {
+  it.each([
+    [PrReviewState.QUEUED, true, "transition"],
+    [PrReviewState.WAITING_CI, true, "noop"],
+    [PrReviewState.QUEUED, false, "launchReviewRun"],
+    [PrReviewState.WAITING_CI, false, "launchReviewRun"],
+  ])("%s with waitForCi %s: %s", (state, waitForCi, kind) => {
+    const snapshot = world(state, { waitForCi });
+    const pr = snapshot.pr && { ...snapshot.pr, checksStatus: "pending" as const };
+    expect(reconcilePrReview({ ...snapshot, pr })).toMatchObject({ kind });
+  });
+});
+
 describe("reconcilePrReview — a PR the repo's review filters exclude", () => {
   const excluded = { autoReviewAllowed: false };
 

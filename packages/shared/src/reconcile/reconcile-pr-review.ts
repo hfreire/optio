@@ -170,10 +170,10 @@ function decideQueued(snapshot: WorldSnapshot): PrReviewAction {
   if (!pr) return { kind: "noop", reason: "pr_info_not_yet_available" };
 
   // Caller can park in waiting_ci when they want CI to clear first.
-  // We infer from settings: origin=auto + CI pending → waiting_ci.
+  // We infer from settings: origin=auto + waitForCi + CI pending → waiting_ci.
   if (snapshot.run.kind !== "pr-review") return { kind: "noop", reason: "wrong_kind" };
   const spec = snapshot.run.spec;
-  if (spec.origin === "auto" && pr.checksStatus === "pending") {
+  if (spec.origin === "auto" && awaitsCi(spec, pr)) {
     return {
       kind: "transition",
       to: PrReviewState.WAITING_CI,
@@ -193,11 +193,9 @@ function decideQueued(snapshot: WorldSnapshot): PrReviewAction {
 function decideWaitingCi(snapshot: WorldSnapshot): PrReviewAction {
   const pr = snapshot.pr;
   if (!pr) return { kind: "noop", reason: "pr_info_not_yet_available" };
-  if (pr.checksStatus === "pending") {
-    return { kind: "noop", reason: "still_waiting_ci" };
-  }
   if (snapshot.run.kind !== "pr-review") return { kind: "noop", reason: "wrong_kind" };
   const spec = snapshot.run.spec;
+  if (awaitsCi(spec, pr)) return { kind: "noop", reason: "still_waiting_ci" };
   if (spec.origin === "auto" && !spec.userEngaged && !spec.autoReviewAllowed) {
     return { kind: "noop", reason: "waiting_ci_filtered" };
   }
