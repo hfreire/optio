@@ -11,6 +11,7 @@ import {
   findReviewByUrl,
   getPrStatus,
   listRecentReviewRuns,
+  listReviewedRepos,
   mergePr,
   parseReviewOutput,
   reviewContextFileContent,
@@ -109,6 +110,40 @@ describe("listRecentReviewRuns", () => {
 
     const limited = await listRecentReviewRuns({ workspaceId: own.id, limit: 2 });
     expect(limited.map((r) => r.id)).toEqual([running, queued]);
+  });
+
+  it("narrows to one repo, and lists the workspace's reviewed repos", async () => {
+    const own = await insertWorkspace();
+    const other = await insertWorkspace();
+    const a = await reviewIn(own.id, "https://github.com/o/r/pull/25");
+    const b = await reviewIn(own.id, "https://github.com/o/b/pull/26");
+    const chatOnly = await reviewIn(own.id, "https://github.com/o/c/pull/27");
+    const foreign = await reviewIn(other.id, "https://github.com/o/d/pull/28");
+    for (const [id, name] of [
+      [b, "b"],
+      [chatOnly, "c"],
+      [foreign, "d"],
+    ])
+      await db
+        .update(prReviews)
+        .set({ repoName: name, repoUrl: `https://github.com/o/${name}` })
+        .where(eq(prReviews.id, id));
+    await insertRun(a, "initial", "completed", 10);
+    await insertRun(a, "rereview", "completed", 5);
+    const inB = await insertRun(b, "initial", "completed", 60);
+    await insertRun(chatOnly, "chat", "completed", 5);
+    await insertRun(foreign, "initial", "completed", 5);
+
+    const runs = await listRecentReviewRuns({
+      workspaceId: own.id,
+      repoUrl: "https://github.com/o/b",
+      limit: 1,
+    });
+    expect(runs.map((r) => r.id)).toEqual([inB]);
+    expect(await listReviewedRepos(own.id)).toEqual([
+      { repoUrl: "https://github.com/o/b", fullName: "o/b" },
+      { repoUrl: "https://github.com/o/r", fullName: "o/r" },
+    ]);
   });
 
   it("reads the PR's title from the run's context file", async () => {

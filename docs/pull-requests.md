@@ -38,12 +38,13 @@ Changes requested, Approved, …).
 
 GitHub issues stay in the **Inbox** (`/issues`).
 
-## Review history
+## History
 
-The **Review history** tab (`/reviews/history`) lists Optio's own review runs:
+The **History** tab (`/reviews/history`) lists Optio's own review runs:
 those still going first, with how long they've been running and their last
 activity, then past ones with their result, duration and cost. A PR reviewed
-more than once has one row per run.
+more than once has one row per run. With more than one reviewed repo, you can narrow
+the list to one of them.
 
 ## Who "you" are
 

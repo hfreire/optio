@@ -695,7 +695,11 @@ export async function listPrReviewRuns(prReviewId: string): Promise<PrReviewRun[
 }
 
 /** Unfinished runs first, then the newest; chat turns are not reviews and are left out. */
-export async function listRecentReviewRuns(input: { workspaceId?: string | null; limit: number }) {
+export async function listRecentReviewRuns(input: {
+  workspaceId?: string | null;
+  repoUrl?: string;
+  limit: number;
+}) {
   return db
     .select({
       id: prReviewRuns.id,
@@ -723,6 +727,7 @@ export async function listRecentReviewRuns(input: { workspaceId?: string | null;
       and(
         sql`${prReviewRuns.kind} <> 'chat'`,
         input.workspaceId ? eq(prReviews.workspaceId, input.workspaceId) : undefined,
+        input.repoUrl ? eq(prReviews.repoUrl, input.repoUrl) : undefined,
       ),
     )
     .orderBy(
@@ -730,6 +735,22 @@ export async function listRecentReviewRuns(input: { workspaceId?: string | null;
       desc(prReviewRuns.createdAt),
     )
     .limit(input.limit);
+}
+
+/** The repos `listRecentReviewRuns` has runs for. */
+export async function listReviewedRepos(workspaceId?: string | null) {
+  const fullName = sql<string>`${prReviews.repoOwner} || '/' || ${prReviews.repoName}`;
+  return db
+    .selectDistinct({ repoUrl: prReviews.repoUrl, fullName })
+    .from(prReviewRuns)
+    .innerJoin(prReviews, eq(prReviewRuns.prReviewId, prReviews.id))
+    .where(
+      and(
+        sql`${prReviewRuns.kind} <> 'chat'`,
+        workspaceId ? eq(prReviews.workspaceId, workspaceId) : undefined,
+      ),
+    )
+    .orderBy(fullName);
 }
 
 export async function getLatestRun(prReviewId: string): Promise<PrReviewRun | null> {

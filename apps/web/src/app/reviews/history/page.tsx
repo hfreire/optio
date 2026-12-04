@@ -6,6 +6,7 @@ import { ExternalLink, GitPullRequest } from "lucide-react";
 import { api, type PrReviewRunSummary } from "@/lib/api-client";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { PageHeader } from "@/components/page-header";
+import { RepoFilter } from "@/components/pr-browser";
 import { OctCheck, OctCommentDiscussion, OctFileDiff } from "@/components/pr-inbox/octicons";
 import { PullRequestTabs } from "@/components/pr-inbox/tabs";
 import { StateBadge } from "@/components/state-badge";
@@ -42,8 +43,10 @@ const VERDICTS = {
 };
 
 export default function ReviewHistoryPage() {
-  usePageTitle("Review history");
+  usePageTitle("History");
   const [runs, setRuns] = useState<PrReviewRunSummary[] | null>(null);
+  const [repos, setRepos] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [repoUrl, setRepoUrl] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,9 +54,10 @@ export default function ReviewHistoryPage() {
     let active = true;
     const load = async () => {
       try {
-        const res = await api.listRecentReviewRuns({ limit });
+        const res = await api.listRecentReviewRuns({ limit, repoUrl: repoUrl || undefined });
         if (!active) return;
         setRuns(res.runs);
+        setRepos(res.repos.map((r) => ({ id: r.repoUrl, fullName: r.fullName })));
         setError(null);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : String(err));
@@ -67,7 +71,15 @@ export default function ReviewHistoryPage() {
       active = false;
       clearInterval(poll);
     };
-  }, [limit]);
+  }, [limit, repoUrl]);
+
+  const pickRepo = (next: string) => {
+    if (next === repoUrl) return;
+    setRepoUrl(next);
+    setLimit(PAGE_SIZE);
+    setRuns(null);
+    setError(null);
+  };
 
   return (
     <div className="page-column py-6">
@@ -77,6 +89,11 @@ export default function ReviewHistoryPage() {
         description="Reviews Optio is running now, and the ones it has finished."
       />
       <PullRequestTabs active="history" />
+      {repos.length > 1 && (
+        <div className="mb-4">
+          <RepoFilter repos={repos} value={repoUrl} onChange={pickRepo} />
+        </div>
+      )}
       {error && (
         <p role="alert" className="mb-3 text-sm text-error">
           Couldn&apos;t load review history: {error}

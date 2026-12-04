@@ -7,6 +7,7 @@ const mockLaunchPrReview = vi.fn();
 const mockGetPrReview = vi.fn();
 const mockListPrReviewRuns = vi.fn();
 const mockListRecentReviewRuns = vi.fn();
+const mockListReviewedRepos = vi.fn();
 const mockGetLatestRun = vi.fn();
 const mockUpdatePrReviewDraft = vi.fn();
 const mockSubmitReview = vi.fn();
@@ -21,6 +22,7 @@ vi.mock("../services/pr-review-service.js", () => ({
   getPrReview: (...args: unknown[]) => mockGetPrReview(...args),
   listPrReviewRuns: (...args: unknown[]) => mockListPrReviewRuns(...args),
   listRecentReviewRuns: (...args: unknown[]) => mockListRecentReviewRuns(...args),
+  listReviewedRepos: (...args: unknown[]) => mockListReviewedRepos(...args),
   getLatestRun: (...args: unknown[]) => mockGetLatestRun(...args),
   updatePrReviewDraft: (...args: unknown[]) => mockUpdatePrReviewDraft(...args),
   submitReview: (...args: unknown[]) => mockSubmitReview(...args),
@@ -101,12 +103,22 @@ describe("GET /api/pr-review-runs", () => {
   it("lists the caller's workspace's runs", async () => {
     vi.clearAllMocks();
     mockListRecentReviewRuns.mockResolvedValue([]);
+    const repos = [{ repoUrl: "https://github.com/o/r", fullName: "o/r" }];
+    mockListReviewedRepos.mockResolvedValue(repos);
     const app = await buildRouteTestApp(prReviewRoutes);
 
-    const res = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=20" });
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/pr-review-runs?limit=20&repoUrl=${encodeURIComponent(repos[0].repoUrl)}`,
+    });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ runs: [] });
-    expect(mockListRecentReviewRuns).toHaveBeenCalledWith({ workspaceId: "ws-1", limit: 20 });
+    expect(res.json()).toEqual({ runs: [], repos });
+    expect(mockListRecentReviewRuns).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      repoUrl: repos[0].repoUrl,
+      limit: 20,
+    });
+    expect(mockListReviewedRepos).toHaveBeenCalledWith("ws-1");
 
     const tooMany = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=501" });
     expect(tooMany.statusCode).toBe(400);

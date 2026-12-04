@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 const TABS = [
   { value: "open", label: "Open", href: "/reviews" },
-  { value: "history", label: "Review history", href: "/reviews/history" },
+  { value: "history", label: "History", href: "/reviews/history" },
 ] as const;
 
 export function PullRequestTabs({ active }: { active: (typeof TABS)[number]["value"] }) {

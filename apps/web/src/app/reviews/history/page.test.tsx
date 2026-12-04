@@ -42,9 +42,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Review history", () => {
+describe("Pull request history", () => {
   it("shows a finished run's type, result, duration and cost, linked to its review", async () => {
     listRecentReviewRuns.mockResolvedValue({
+      repos: [],
       runs: [run({ kind: "rereview", verdict: "request_changes", costUsd: "1.2345" })],
     });
     render(<ReviewHistoryPage />);
@@ -68,6 +69,7 @@ describe("Review history", () => {
 
   it("shows how long a running review has been going and its last activity", async () => {
     listRecentReviewRuns.mockResolvedValue({
+      repos: [],
       runs: [
         run({ state: "running", startedAt: ago(6), completedAt: null, lastActivityAt: ago(2) }),
       ],
@@ -80,6 +82,7 @@ describe("Review history", () => {
 
   it("leaves the duration out for a run that never started", async () => {
     listRecentReviewRuns.mockResolvedValue({
+      repos: [],
       runs: [run({ state: "failed", startedAt: null, errorMessage: "No pod" })],
     });
     render(<ReviewHistoryPage />);
@@ -89,18 +92,41 @@ describe("Review history", () => {
   });
 
   it("names a run by its PR number when the title is unknown", async () => {
-    listRecentReviewRuns.mockResolvedValue({ runs: [run({ prTitle: null })] });
+    listRecentReviewRuns.mockResolvedValue({ repos: [], runs: [run({ prTitle: null })] });
     render(<ReviewHistoryPage />);
     expect(await screen.findByRole("link", { name: "Pull request #7" })).toBeTruthy();
   });
 
   it("loads more when there may be older runs", async () => {
     listRecentReviewRuns.mockResolvedValue({
+      repos: [],
       runs: Array.from({ length: 50 }, (_, i) => run({ id: `run-${i}` })),
     });
     render(<ReviewHistoryPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
-    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 100 });
+    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({ limit: 100, repoUrl: undefined });
+  });
+
+  it("narrows to one repo, starting again from the newest runs", async () => {
+    const repos = ["api", "web"].map((name) => ({
+      repoUrl: `https://github.com/acme/${name}`,
+      fullName: `acme/${name}`,
+    }));
+    listRecentReviewRuns.mockImplementation(async ({ repoUrl }: { repoUrl?: string }) => ({
+      repos,
+      runs: repoUrl
+        ? [run({ id: "api", prTitle: "feat: add search", repoName: "api" })]
+        : Array.from({ length: 50 }, (_, i) => run({ id: `run-${i}` })),
+    }));
+    render(<ReviewHistoryPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    fireEvent.click(screen.getByText("acme/api", { selector: "button, button *" }));
+    expect(await screen.findByRole("link", { name: "feat: add search" })).toBeTruthy();
+    expect(screen.getAllByTestId("review-run")).toHaveLength(1);
+    expect(listRecentReviewRuns).toHaveBeenLastCalledWith({
+      limit: 50,
+      repoUrl: "https://github.com/acme/api",
+    });
   });
 
   it("says so when the list cannot be loaded", async () => {

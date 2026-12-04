@@ -156,11 +156,17 @@ const PrReviewRunsResponseSchema = z
   .describe("Runs under a PR review");
 
 const recentRunsQuerySchema = z
-  .object({ limit: z.coerce.number().int().min(1).max(500).default(50) })
+  .object({
+    limit: z.coerce.number().int().min(1).max(500).default(50),
+    repoUrl: z.string().optional().describe("Only runs for this repo"),
+  })
   .describe("Query parameters for listing recent review runs");
 
 const RecentReviewRunsResponseSchema = z
   .object({
+    repos: z
+      .array(z.object({ repoUrl: z.string(), fullName: z.string() }))
+      .describe("Every repo with review runs, whichever one `repoUrl` asks for"),
     runs: z.array(
       z.object({
         id: z.string(),
@@ -309,11 +315,12 @@ export async function prReviewRoutes(rawApp: FastifyInstance) {
       },
     },
     async (req, reply) => {
-      const runs = await prReviewService.listRecentReviewRuns({
-        workspaceId: req.user?.workspaceId,
-        limit: req.query.limit,
-      });
-      reply.send({ runs });
+      const workspaceId = req.user?.workspaceId;
+      const [runs, repos] = await Promise.all([
+        prReviewService.listRecentReviewRuns({ workspaceId, ...req.query }),
+        prReviewService.listReviewedRepos(workspaceId),
+      ]);
+      reply.send({ runs, repos });
     },
   );
 

@@ -1635,8 +1635,13 @@ export const api = {
 
   getPrReview: (id: string) => request<{ review: any }>(`/api/pr-reviews/${id}`),
 
-  listRecentReviewRuns: (params: { limit: number }) =>
-    request<{ runs: PrReviewRunSummary[] }>(`/api/pr-review-runs?limit=${params.limit}`),
+  listRecentReviewRuns: ({ limit, repoUrl }: { limit: number; repoUrl?: string }) => {
+    const qs = new URLSearchParams({ limit: String(limit), ...(repoUrl && { repoUrl }) });
+    return request<{
+      runs: PrReviewRunSummary[];
+      repos: Array<{ repoUrl: string; fullName: string }>;
+    }>(`/api/pr-review-runs?${qs}`);
+  },
 
   listPrReviewRuns: (id: string) => request<{ runs: any[] }>(`/api/pr-reviews/${id}/runs`),
 
