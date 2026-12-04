@@ -38,6 +38,14 @@ Changes requested, Approved, …).
 
 GitHub issues stay in the **Inbox** (`/issues`).
 
+## History
+
+The **History** tab (`/reviews/history`) lists Optio's own review runs:
+those still going first, with how long they've been running and their last
+activity, then past ones with their result, duration and cost. A PR reviewed
+more than once has one row per run. Search all of them by title,
+number, repo or author, and with more than one reviewed repo, narrow the list to one.
+
 ## Who "you" are
 
 Optio matches PRs to you by your handle on the platform: the GitHub / GitLab
