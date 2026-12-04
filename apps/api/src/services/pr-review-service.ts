@@ -1,3 +1,4 @@
+import { AUTO_REREVIEW_TRIGGER } from "./auto-rereview-cap.js";
 import { readPrConversation } from "./pr-conversation.js";
 /**
  * PR Review service — operates on the `pr_reviews` primitive.
@@ -557,6 +558,7 @@ export async function launchPrReview(input: LaunchPrReviewInput) {
     prContext,
     repoConfig,
     createdBy: input.createdBy,
+    automatic: origin === "auto",
   });
 
   return { review, run };
@@ -611,6 +613,8 @@ export async function enqueueReviewRun(
     prContext?: Awaited<ReturnType<typeof fetchPrContext>>;
     repoConfig?: RepoConfigLike;
     createdBy?: string;
+    /** Optio started this by itself: a re-review counts towards the cap. */
+    automatic?: boolean;
   },
 ): Promise<PrReviewRun> {
   if (opts.id) {
@@ -768,9 +772,9 @@ export async function enqueueReviewRun(
 
   // Ensure parent state reflects that a run is in flight.
   if (review.state !== PrReviewState.REVIEWING) {
-    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, `launch_${runKind}`, {
-      runId: run.id,
-    });
+    const trigger =
+      opts.automatic && runKind === "rereview" ? AUTO_REREVIEW_TRIGGER : `launch_${runKind}`;
+    await transitionPrReview(prReviewId, PrReviewState.REVIEWING, trigger, { runId: run.id });
   }
   // A new draft gets a fresh auto-submit budget.
   await db
@@ -1292,9 +1296,12 @@ async function postReview(
       ...(review.origin === "auto" ? { userEngaged: false } : {}),
     })
     .where(eq(prReviews.id, id));
-  const updated = await transitionPrReview(id, PrReviewState.SUBMITTED, "user_submit", {
-    userId,
-  });
+  const updated = await transitionPrReview(
+    id,
+    PrReviewState.SUBMITTED,
+    opts.unattended ? "auto_submit" : "user_submit",
+    { userId },
+  );
 
   return { review: withProgress(updated ?? review), reviewUrl, threadActionResults };
 }

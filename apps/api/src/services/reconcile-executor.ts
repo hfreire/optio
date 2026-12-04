@@ -1131,6 +1131,7 @@ async function applyLaunchReviewRun(
     await enqueueReviewRun(prReviewId, action.runKind, {
       prompt: action.prompt,
       resumeSessionId: action.resumeSessionId,
+      automatic: snapshot.run.spec.origin === "auto" && action.trigger !== "user_rereview",
     });
     return { status: "applied", reason: `launch_${action.runKind}` };
   } catch (err) {
