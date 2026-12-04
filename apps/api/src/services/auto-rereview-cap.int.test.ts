@@ -35,7 +35,8 @@ vi.mock("./git-token-service.js", async (importOriginal) => ({
 
 const { buildWorldSnapshot } = await import("./reconcile-snapshot.js");
 const { executeAction } = await import("./reconcile-executor.js");
-const { launchPrReview, reReview, submitReview } = await import("./pr-review-service.js");
+const { launchPrReview, parseReviewOutput, reReview, submitReview } =
+  await import("./pr-review-service.js");
 const { countAutoRereviews } = await import("./auto-rereview-cap.js");
 
 const repoUrl = "https://github.com/o/cap";
@@ -133,5 +134,19 @@ describe("countAutoRereviews", () => {
     const [after] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
     expect(after.state).toBe("submitted");
     expect(await countAutoRereviews(review.id)).toBe(left);
+  });
+
+  it("keeps counting when Optio posts a finished draft", async () => {
+    await db.update(repos).set({ externalReviewMode: "on_pr_post" });
+    const review = await reviewedPr({ state: "reviewing" });
+    await earlierAutoRereview(review.id);
+    const [run] = await db
+      .insert(prReviewRuns)
+      .values({ prReviewId: review.id, kind: "rereview" })
+      .returning();
+    await parseReviewOutput(run.id, JSON.stringify({ verdict: "comment", summary: "s" }));
+    const [after] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
+    expect(after.state).toBe("submitted");
+    expect(await countAutoRereviews(review.id)).toBe(1);
   });
 });
