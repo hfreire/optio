@@ -205,7 +205,11 @@ describe("PR review routes stay inside the caller's workspace", () => {
       payload: { prUrl: "https://github.com/acme/widgets/pull/7" },
     });
     expect(mockLaunchPrReview).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: "ws-1", expectedWorkspaceId: "ws-1" }),
+      expect.objectContaining({
+        workspaceId: "ws-1",
+        expectedWorkspaceId: "ws-1",
+        launchReason: "requested",
+      }),
     );
   });
 });

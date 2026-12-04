@@ -293,6 +293,7 @@ export async function prReviewRoutes(rawApp: FastifyInstance) {
           ...(req.user?.workspaceId ? { expectedWorkspaceId: req.user.workspaceId } : {}),
           createdBy: req.user?.id,
           origin: "manual",
+          launchReason: "requested",
         });
         logAction({
           workspaceId: req.user?.workspaceId ?? null,
