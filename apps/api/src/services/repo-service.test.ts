@@ -21,6 +21,12 @@ vi.mock("../db/schema.js", () => ({
   },
 }));
 
+const pvcCleanup = vi.hoisted(() => ({
+  cleanupCachePvcsForRepo: vi.fn(async () => undefined),
+  cleanupHomePvcsForRepo: vi.fn(async () => undefined),
+}));
+vi.mock("./shared-directory-service.js", () => pvcCleanup);
+
 vi.mock("./secret-service.js", () => ({
   ALG_AES_256_GCM_V1: 1,
   encrypt: vi.fn().mockImplementation((plaintext: string) => ({
@@ -292,6 +298,63 @@ describe("repo-service", () => {
 
       await deleteRepo("r-1");
       expect(db.delete).toHaveBeenCalled();
+    });
+
+    const selectReturns = (...results: unknown[][]) => {
+      const where = vi.fn();
+      for (const r of results) where.mockResolvedValueOnce(r);
+      where.mockResolvedValue([]);
+      (db.select as any) = vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where }) });
+      (db.delete as any) = vi.fn().mockReturnValue({
+        where: vi.fn().mockResolvedValue(undefined),
+      });
+    };
+
+    it("cleans up only the PVCs of the repo's own workspace", async () => {
+      const row = { id: "r-1", repoUrl: "https://github.com/o/r", workspaceId: "ws-a" };
+      selectReturns([row], [{ id: "ws-default" }], []);
+
+      await deleteRepo("r-1");
+
+      expect(pvcCleanup.cleanupHomePvcsForRepo).not.toHaveBeenCalledWith(
+        "https://github.com/o/r",
+        null,
+      );
+
+      expect(pvcCleanup.cleanupCachePvcsForRepo).toHaveBeenCalledWith(
+        "https://github.com/o/r",
+        "ws-a",
+      );
+      expect(pvcCleanup.cleanupHomePvcsForRepo).toHaveBeenCalledWith(
+        "https://github.com/o/r",
+        "ws-a",
+      );
+    });
+
+    it("leaves the PVCs of work without a workspace to the repo that work resolves to", async () => {
+      const row = { id: "r-legacy", repoUrl: "https://github.com/o/r", workspaceId: null };
+      const owner = { id: "r-1", repoUrl: "https://github.com/o/r", workspaceId: "ws-default" };
+      selectReturns([row], [{ id: "ws-default" }], [owner]);
+
+      await deleteRepo("r-legacy");
+
+      expect(pvcCleanup.cleanupHomePvcsForRepo).not.toHaveBeenCalled();
+      expect(pvcCleanup.cleanupCachePvcsForRepo).not.toHaveBeenCalled();
+    });
+
+    it("also cleans up the PVCs of work without a workspace, which resolves to this repo", async () => {
+      const row = { id: "r-1", repoUrl: "https://github.com/o/r", workspaceId: "ws-default" };
+      selectReturns([row], [{ id: "ws-default" }], [row]);
+
+      await deleteRepo("r-1");
+
+      for (const cleanup of [
+        pvcCleanup.cleanupCachePvcsForRepo,
+        pvcCleanup.cleanupHomePvcsForRepo,
+      ]) {
+        expect(cleanup).toHaveBeenCalledWith("https://github.com/o/r", "ws-default");
+        expect(cleanup).toHaveBeenCalledWith("https://github.com/o/r", null);
+      }
     });
   });
 });

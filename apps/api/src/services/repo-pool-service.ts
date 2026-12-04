@@ -1,6 +1,12 @@
 import { commitTrailerHookSetup } from "./commit-trailers.js";
 import type { V1PersistentVolumeClaim } from "@kubernetes/client-node";
-import { createIfMissing, createOrPatch, deleteIfExists } from "./k8s-objects.js";
+import {
+  addLabels,
+  createIfMissing,
+  createOrPatch,
+  deleteIfExists,
+  listPvcNames,
+} from "./k8s-objects.js";
 import { agentNodePlacement } from "./agent-node-placement.js";
 import { dindPodFields } from "./dind-pod.js";
 import { withAgentOfflineEnv } from "./agent-offline-env.js";
@@ -9,7 +15,13 @@ import { eq, and, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { agentPods, tasks, interactiveSessions, prReviewRuns, workspaces } from "../db/schema.js";
 import * as podPool from "./agent-pod-pool.js";
-import { podIsolationKey, isolatedPodResource, type PodIsolation } from "./pod-isolation.js";
+import {
+  podIsolationKey,
+  isolatedPodResource,
+  REPO_LABEL,
+  repoLabel,
+  type PodIsolation,
+} from "./pod-isolation.js";
 import { getRuntime } from "./container-service.js";
 import type { ContainerHandle, ContainerSpec, RepoImageConfig } from "@optio/shared";
 import type { RunStartResult } from "@optio/container-runtime";
@@ -317,13 +329,21 @@ async function createRepoPod(
         metadata: {
           name: pvcName,
           namespace,
-          labels: { "managed-by": "optio", "optio.type": "home-pvc" },
+          labels: {
+            "managed-by": "optio",
+            "optio.type": "home-pvc",
+            [REPO_LABEL]: repoLabel(repoUrl, workspaceId),
+          },
         },
         spec: { accessModes: ["ReadWriteOnce"], resources: { requests: { storage: "5Gi" } } },
       } satisfies V1PersistentVolumeClaim;
       const created = await createIfMissing(pvc);
       pvcReady = true;
       if (created) logger.info({ pvcName }, "Created PVC for repo pod home directory");
+      else
+        await addLabels(pvc, { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) }).catch((err) =>
+          logger.warn({ err, pvcName }, "Could not label the home PVC with its repo"),
+        );
     } catch (err) {
       logger.warn({ err, pvcName }, "Failed to create PVC, pod will use ephemeral storage");
     }
@@ -339,7 +359,13 @@ async function createRepoPod(
       await import("./shared-directory-service.js");
     const sharedDirs = await getSharedDirectoriesForRepo(repoUrl, workspaceId);
     if (sharedDirs.length > 0) {
-      cacheInfo = await ensureCachePvcForPod(repoUrl, instanceIndex, sharedDirs, isolationKey);
+      cacheInfo = await ensureCachePvcForPod(
+        repoUrl,
+        instanceIndex,
+        sharedDirs,
+        isolationKey,
+        workspaceId,
+      );
       if (cacheInfo) {
         await db
           .update(agentPods)
@@ -537,6 +563,32 @@ async function createRepoPod(
 }
 
 /**
+ * Gives claims a StatefulSet made before its templates carried REPO_LABEL that
+ * label, so repo deletion can find them. Best-effort: the pod works without it.
+ */
+async function labelUnlabelledClaims(
+  stsName: string,
+  repoUrl: string,
+  workspaceId: string | null | undefined,
+): Promise<void> {
+  const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
+  try {
+    const names = await listPvcNames(
+      namespace,
+      `app.kubernetes.io/instance=${stsName},!${REPO_LABEL}`,
+    );
+    for (const name of names) {
+      await addLabels(
+        { apiVersion: "v1", kind: "PersistentVolumeClaim", metadata: { name, namespace } },
+        { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) },
+      );
+    }
+  } catch (err) {
+    logger.warn({ err, stsName }, "Could not label the StatefulSet's claims with their repo");
+  }
+}
+
+/**
  * Create a repo pod managed by a StatefulSet. Used when OPTIO_STATEFULSET_ENABLED=true.
  * The StatefulSet and headless Service are created on first use for a repo,
  * then scaled up for additional instances.
@@ -708,7 +760,13 @@ async function createRepoPodViaStatefulSet(
         await import("./shared-directory-service.js");
       const sharedDirs = await getSharedDirectoriesForRepo(repoUrl, workspaceId);
       if (sharedDirs.length > 0) {
-        cacheInfo = await ensureCachePvcForPod(repoUrl, instanceIndex, sharedDirs, isolationKey);
+        cacheInfo = await ensureCachePvcForPod(
+          repoUrl,
+          instanceIndex,
+          sharedDirs,
+          isolationKey,
+          workspaceId,
+        );
         if (cacheInfo) {
           await db
             .update(agentPods)
@@ -760,6 +818,7 @@ async function createRepoPodViaStatefulSet(
       spec,
       homePvcSize,
       homePvcStorageClass,
+      pvcLabels: { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) },
     });
 
     // Scale up if needed. A StatefulSet made again starts at one replica:
@@ -793,6 +852,7 @@ async function createRepoPodViaStatefulSet(
         .catch((err: unknown) => logger.warn({ err, podName }, "Could not record the pod's name"));
       throw waitErr;
     }
+    await labelUnlabelledClaims(stsName, repoUrl, workspaceId);
 
     // Read pod UID
     const rt = getRuntime();

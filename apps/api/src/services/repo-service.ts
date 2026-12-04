@@ -292,8 +292,16 @@ export async function deleteRepo(id: string): Promise<void> {
     try {
       const { cleanupCachePvcsForRepo, cleanupHomePvcsForRepo } =
         await import("./shared-directory-service.js");
-      await cleanupCachePvcsForRepo(repo.repoUrl);
-      await cleanupHomePvcsForRepo(repo.repoUrl);
+      // Work without a workspace labels its PVCs with a null workspace but runs against
+      // the repo getRepoByUrl resolves to, so that repo owns those PVCs too.
+      const workspaceIds: (string | null)[] = repo.workspaceId ? [repo.workspaceId] : [];
+      if ((await getRepoByUrl(repo.repoUrl, null))?.id === repo.id) {
+        workspaceIds.push(null);
+      }
+      for (const workspaceId of workspaceIds) {
+        await cleanupCachePvcsForRepo(repo.repoUrl, workspaceId);
+        await cleanupHomePvcsForRepo(repo.repoUrl, workspaceId);
+      }
     } catch {
       // PVC cleanup is best-effort — don't block repo deletion
     }
