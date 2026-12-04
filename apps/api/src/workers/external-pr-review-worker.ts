@@ -174,6 +174,7 @@ export async function sweepExternalPrs(): Promise<void> {
                 const status = determineCheckStatus(checks);
                 if (status !== "pending") {
                   await launchPrReview({
+                    launchReason: "ci_finished",
                     prUrl: pr.url,
                     workspaceId: repo.workspaceId ?? undefined,
                     origin: existing.origin as "auto" | "manual",
@@ -189,6 +190,7 @@ export async function sweepExternalPrs(): Promise<void> {
               if (!(await passesReviewFilters(pr, filters))) continue;
               if ((await countAutoRereviews(existing.id)) >= maxAutoRereviews(repo)) continue;
               await launchPrReview({
+                launchReason: "new_commits",
                 prUrl: pr.url,
                 workspaceId: repo.workspaceId ?? undefined,
                 origin: "auto",
@@ -204,6 +206,7 @@ export async function sweepExternalPrs(): Promise<void> {
               const status = determineCheckStatus(checks);
               if (status !== "pending") {
                 await launchPrReview({
+                  launchReason: "ci_finished",
                   prUrl: pr.url,
                   workspaceId: repo.workspaceId ?? undefined,
                   origin: "auto",
@@ -215,6 +218,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
             if (await awaitsThreadFollowUp(existing, pr, platform, ri)) {
               await launchPrReview({
+                launchReason: "thread_reply",
                 prUrl: pr.url,
                 workspaceId: repo.workspaceId ?? undefined,
                 origin: "auto",
@@ -237,6 +241,7 @@ export async function sweepExternalPrs(): Promise<void> {
           }
 
           await launchPrReview({
+            launchReason: "new_pr",
             prUrl: pr.url,
             workspaceId: repo.workspaceId ?? undefined,
             origin: "auto",

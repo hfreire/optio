@@ -300,3 +300,21 @@ describe("cap on automatic re-reviews", () => {
     expect(launchPrReview).toHaveBeenCalledTimes(launches);
   });
 });
+
+describe("why a review started", () => {
+  const anyRow = { state: "submitted" } as const;
+  it.each([
+    ["new_pr", undefined, {}],
+    ["new_commits", anyRow, { headSha: "def" }],
+    ["thread_reply", anyRow, {}],
+    ["ci_finished", { state: "waiting_ci" } as const, {}],
+    ["ci_finished", { state: "waiting_ci", userEngaged: true } as const, {}],
+  ])("is %s", async (launchReason, review, pr) => {
+    prs = [openPr(pr)];
+    if (review) await submittedReview(review);
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ launchReason }),
+    );
+  });
+});

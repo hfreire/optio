@@ -49,6 +49,7 @@ import {
   GitHubApiError,
   type GitHubFailure,
 } from "./git-platform/github.js";
+import type { PrReviewLaunchReason } from "./pr-review-service.js";
 import { ThreadActionsNotAppliedError } from "./pr-review-thread-actions.js";
 import { logger } from "../logger.js";
 
@@ -1114,6 +1115,14 @@ async function applyPrReviewTransition(
   return { status: "applied", reason: `pr_review_transition:${action.to}` };
 }
 
+const LAUNCH_REASONS: Record<string, PrReviewLaunchReason | undefined> = {
+  user_rereview: "controller",
+  ci_resolved: "ci_finished",
+  auto_rereview_new_commits: "new_commits",
+  auto_rereview_stale: "new_commits",
+  auto_rereview_after_submit: "new_commits",
+};
+
 async function applyLaunchReviewRun(
   action: Extract<PrReviewAction, { kind: "launchReviewRun" }>,
   snapshot: WorldSnapshot,
@@ -1135,6 +1144,7 @@ async function applyLaunchReviewRun(
         snapshot.run.spec.origin === "auto" && action.trigger !== "user_rereview"
           ? "auto_rereview"
           : "user_rereview",
+      launchReason: LAUNCH_REASONS[action.trigger],
     });
     return { status: "applied", reason: `launch_${action.runKind}` };
   } catch (err) {

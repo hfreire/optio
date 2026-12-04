@@ -72,6 +72,16 @@ import {
 export type PrReview = typeof prReviews.$inferSelect;
 export type PrReviewRun = typeof prReviewRuns.$inferSelect;
 
+/** Why a review run started, stored in its `metadata.launchReason`. */
+export type PrReviewLaunchReason =
+  | "new_pr"
+  | "new_commits"
+  | "ci_finished"
+  | "thread_reply"
+  | "requested"
+  | "controller"
+  | "trigger";
+
 // ── Transition helper ───────────────────────────────────────────────────────
 
 export async function transitionPrReview(
@@ -363,6 +373,7 @@ interface LaunchPrReviewInput {
   seenVersion?: Date | null;
   /** A follow-up on review threads only, never a new review. */
   runKind?: "initial" | "threads-only";
+  launchReason?: PrReviewLaunchReason;
 }
 
 /** Of two reviews of one PR, the one `findReviewByUrl` returns: active first, then newest. */
@@ -559,6 +570,7 @@ export async function launchPrReview(input: LaunchPrReviewInput) {
     repoConfig,
     createdBy: input.createdBy,
     rereviewTrigger: origin === "auto" ? "auto_rereview" : "user_rereview",
+    launchReason: input.launchReason,
   });
 
   return { review, run };
@@ -615,6 +627,7 @@ export async function enqueueReviewRun(
     createdBy?: string;
     /** Who asked for a re-review: Optio's own count towards the cap, a person's restart it. */
     rereviewTrigger?: RereviewTrigger;
+    launchReason?: PrReviewLaunchReason;
   },
 ): Promise<PrReviewRun> {
   if (opts.id) {
@@ -753,6 +766,7 @@ export async function enqueueReviewRun(
           taskFilePath: REVIEW_TASK_FILE_PATH,
           claudeModel: repoConfig.reviewModel ?? "sonnet",
           ...(threadMarks && { threadWatermarks: threadMarks }),
+          ...(opts.launchReason && { launchReason: opts.launchReason }),
         },
       })
       .returning();
@@ -1321,6 +1335,7 @@ export async function reReview(
   id: string,
   userId?: string,
   runId?: string,
+  launchReason: PrReviewLaunchReason = "requested",
 ): Promise<{ review: PrReview; run: PrReviewRun }> {
   const [review] = await db.select().from(prReviews).where(eq(prReviews.id, id));
   if (!review) throw new Error("PR review not found");
@@ -1335,6 +1350,7 @@ export async function reReview(
   const run = await enqueueReviewRun(id, "rereview", {
     createdBy: userId,
     rereviewTrigger: "user_rereview",
+    launchReason,
     ...(runId ? { id: runId } : {}),
   });
   const [fresh] = await db.select().from(prReviews).where(eq(prReviews.id, id));

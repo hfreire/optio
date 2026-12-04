@@ -39,6 +39,7 @@ export async function createControllerReview(p: ControllerPrincipal, prUrl: stri
       workspaceId: p.actor.workspaceId ?? undefined,
       createdBy: p.actor.userId ?? undefined,
       expectedWorkspaceId: p.actor.workspaceId,
+      launchReason: "controller",
     });
     return {
       id: result.review.id,
