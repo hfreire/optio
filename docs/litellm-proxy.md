@@ -131,9 +131,22 @@ This works only with the Claude auth mode **`api-key`** (the `CLAUDE_AUTH_MODE` 
 work's "Signed in with" pick): that is the one mode in which Optio injects `ANTHROPIC_API_KEY`
 and leaves Claude Code on the Anthropic API, where `ANTHROPIC_BASE_URL` applies. In
 `oauth-token` and `max-subscription` mode Optio injects `CLAUDE_CODE_OAUTH_TOKEN` instead of
-the key, a token the proxy cannot accept; in `vertex-ai` mode, or with a Bedrock model
+the key; those runs use the proxy only through a subscription gateway (below). In `vertex-ai` mode, or with a Bedrock model
 provider, Claude Code is switched to Vertex / Bedrock (`CLAUDE_CODE_USE_VERTEX`,
 `CLAUDE_CODE_USE_BEDROCK`) and does not use the base URL.
+
+**Subscription gateway.** To record subscription usage in the proxy, set
+`OPTIO_CLAUDE_SUBSCRIPTION_BASE_URL` (`http://litellm:4000`) and
+`OPTIO_CLAUDE_SUBSCRIPTION_HEADERS` (`x-litellm-api-key: Bearer <virtual key>`) on the API. The
+proxy must forward the run's own `Authorization` header to Anthropic. Agents can read the virtual
+key, so limit it to models that need the caller's token. Runs with their own key, base URL or
+model provider are unchanged, and so are older session chats that have no agent runtime set.
+
+The proxy can also hold the subscription token and add it itself, so Optio stores none. Set the
+`CLAUDE_AUTH_MODE` secret to `api-key` and `ANTHROPIC_API_KEY` to `held-by-gateway`. Optio checks a
+new key against Anthropic and reports this one as invalid; it is saved anyway. The virtual key is
+then enough to use the subscription, and anyone who can start a run can do so. Session chats that
+have no agent runtime set stop working.
 
 **Model picker.** The picker lists Claude models from `GET /v1/models`. When an
 `ANTHROPIC_BASE_URL` **secret** is set next to `ANTHROPIC_API_KEY`, the API asks the gateway
@@ -142,8 +155,8 @@ base URL set only in a connection's shell env, as above, is not read for this; a
 too if you want the gateway's list. The probe is an API-side request, so the outbound URL guard
 applies: an in-cluster host such as `http://litellm:4000` has to be allowed with
 `OPTIO_OUTBOUND_ALLOWED_HOSTS` (or `OPTIO_OUTBOUND_ALLOW_PRIVATE=true`). If it is blocked, the
-picker shows the built-in list and the guard's message. A `CLAUDE_CODE_OAUTH_TOKEN` is never
-sent to the gateway.
+picker shows the built-in list and the guard's message. This probe never sends a
+`CLAUDE_CODE_OAUTH_TOKEN`.
 
 Pitfalls:
 

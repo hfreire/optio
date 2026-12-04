@@ -33,6 +33,7 @@ import {
 } from "./session-turn-service.js";
 import { sessionFrame, expireSessionApprovals } from "./session-tool-approval.js";
 import { logger } from "../logger.js";
+import { claudeSubscriptionGatewayEnv } from "./claude-subscription-gateway.js";
 
 const OPTIO_SESSION_PROMPT = `You are Optio, the user's assistant for managing work in Optio.
 Use the optio-controller MCP tools to discover, create and manage work. Work has five independent attributes: Who (harness/model), What (prompt), When (manual now or a trigger), Where (pod or the user's machine, optionally a repo), and Then (how the work ends).
@@ -229,6 +230,7 @@ export async function runHarnessSession(
         logger,
       ),
     );
+    Object.assign(env, claudeSubscriptionGatewayEnv(runtime, env));
     // The assistant's step limit (5–50) is meant for chat. A repo session does
     // coding work and gets the same limit as a coding task.
     const command = buildPooledAgentCommand(runtime, env, {
