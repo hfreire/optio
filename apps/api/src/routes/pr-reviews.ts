@@ -166,6 +166,8 @@ const RecentReviewRunsResponseSchema = z
         id: z.string(),
         prReviewId: z.string(),
         prNumber: z.number().int(),
+        prTitle: z.string().nullable().describe("The PR's title when the run started"),
+        prUrl: z.string(),
         repoOwner: z.string(),
         repoName: z.string(),
         kind: z.string(),

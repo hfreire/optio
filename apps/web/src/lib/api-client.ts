@@ -224,6 +224,8 @@ export interface PrReviewRunSummary {
   id: string;
   prReviewId: string;
   prNumber: number;
+  prTitle: string | null;
+  prUrl: string;
   repoOwner: string;
   repoName: string;
   kind: string;

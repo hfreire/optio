@@ -16,6 +16,8 @@ function run(overrides: Partial<PrReviewRunSummary>): PrReviewRunSummary {
     id: "run-1",
     prReviewId: "rev-1",
     prNumber: 7,
+    prTitle: "fix: retry uploads",
+    prUrl: "https://github.com/acme/web/pull/7",
     repoOwner: "acme",
     repoName: "web",
     kind: "initial",
@@ -46,9 +48,21 @@ describe("Review history", () => {
       runs: [run({ kind: "rereview", verdict: "request_changes", costUsd: "1.2345" })],
     });
     render(<ReviewHistoryPage />);
-    const row = await screen.findByRole("link", { name: /acme\/web #7/ });
-    expect(row.getAttribute("href")).toBe("/reviews/rev-1");
-    for (const text of ["Re-review", "Changes requested", "8m", "$1.23", "1h ago"])
+    const row = await screen.findByTestId("review-run");
+    const title = within(row).getByRole("link", { name: "fix: retry uploads" });
+    expect(title.getAttribute("href")).toBe("/reviews/rev-1");
+    expect(within(row).getByRole("link", { name: "Open #7 on GitHub" }).getAttribute("href")).toBe(
+      "https://github.com/acme/web/pull/7",
+    );
+    for (const text of [
+      "#7",
+      "acme/web",
+      "Re-review",
+      "Changes requested",
+      "8m",
+      "$1.23",
+      "1h ago",
+    ])
       expect(within(row).getByText(text)).toBeTruthy();
   });
 
@@ -59,7 +73,7 @@ describe("Review history", () => {
       ],
     });
     render(<ReviewHistoryPage />);
-    const row = await screen.findByRole("link", { name: /acme\/web #7/ });
+    const row = await screen.findByTestId("review-run");
     expect(within(row).getByText("6m")).toBeTruthy();
     expect(within(row).getByText("Last activity 2m ago")).toBeTruthy();
   });
@@ -69,9 +83,15 @@ describe("Review history", () => {
       runs: [run({ state: "failed", startedAt: null, errorMessage: "No pod" })],
     });
     render(<ReviewHistoryPage />);
-    const row = await screen.findByRole("link", { name: /acme\/web #7/ });
+    const row = await screen.findByTestId("review-run");
     expect(within(row).getByText("Failed")).toBeTruthy();
     expect(within(row).queryByText("8m")).toBeNull();
+  });
+
+  it("names a run by its PR number when the title is unknown", async () => {
+    listRecentReviewRuns.mockResolvedValue({ runs: [run({ prTitle: null })] });
+    render(<ReviewHistoryPage />);
+    expect(await screen.findByRole("link", { name: "Pull request #7" })).toBeTruthy();
   });
 
   it("loads more when there may be older runs", async () => {

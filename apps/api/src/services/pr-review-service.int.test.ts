@@ -13,6 +13,7 @@ import {
   listRecentReviewRuns,
   mergePr,
   parseReviewOutput,
+  reviewContextFileContent,
 } from "./pr-review-service.js";
 import { insertRepo, insertWorkspace } from "../test-utils/integration/fixtures.js";
 
@@ -108,6 +109,33 @@ describe("listRecentReviewRuns", () => {
 
     const limited = await listRecentReviewRuns({ workspaceId: own.id, limit: 2 });
     expect(limited.map((r) => r.id)).toEqual([running, queued]);
+  });
+
+  it("reads the PR's title from the run's context file", async () => {
+    const own = await insertWorkspace();
+    const review = await reviewIn(own.id, "https://github.com/o/r/pull/24");
+    const titled = await insertRun(review, "initial", "completed", 60);
+    const untitled = await insertRun(review, "rereview", "completed", 90);
+    const taskFileContent = reviewContextFileContent({
+      prNumber: 24,
+      prUrl: "https://github.com/o/r/pull/24",
+      prTitle: "fix: retry uploads (#12)",
+      prBody: "## PR #9: not this one",
+      existingReviews: "",
+      prComments: "",
+      inlineComments: "",
+      baseBranch: "main",
+    });
+    await db
+      .update(prReviewRuns)
+      .set({ metadata: { taskFileContent } })
+      .where(eq(prReviewRuns.id, titled));
+
+    const runs = await listRecentReviewRuns({ workspaceId: own.id, limit: 10 });
+    expect(runs.map((r) => [r.id, r.prTitle, r.prUrl])).toEqual([
+      [titled, "fix: retry uploads (#12)", "https://github.com/o/r/pull/24"],
+      [untitled, null, "https://github.com/o/r/pull/24"],
+    ]);
   });
 
   it("shows each run the verdict it drafted, and none on a run that drafted none", async () => {

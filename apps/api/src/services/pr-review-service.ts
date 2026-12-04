@@ -176,7 +176,7 @@ async function fetchPrContext(
   return out;
 }
 
-function reviewContextFileContent(ctx: {
+export function reviewContextFileContent(ctx: {
   prNumber: number;
   prUrl: string;
   prTitle: string;
@@ -701,6 +701,10 @@ export async function listRecentReviewRuns(input: { workspaceId?: string | null;
       id: prReviewRuns.id,
       prReviewId: prReviewRuns.prReviewId,
       prNumber: prReviews.prNumber,
+      prTitle: sql<
+        string | null
+      >`substring(${prReviewRuns.metadata}->>'taskFileContent' from '## PR #[0-9]+: ([^\n]+)')`,
+      prUrl: prReviews.prUrl,
       repoOwner: prReviews.repoOwner,
       repoName: prReviews.repoName,
       kind: prReviewRuns.kind,

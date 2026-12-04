@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { GitPullRequest } from "lucide-react";
+import { ExternalLink, GitPullRequest } from "lucide-react";
 import { api, type PrReviewRunSummary } from "@/lib/api-client";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { PageHeader } from "@/components/page-header";
+import { OctCheck, OctCommentDiscussion, OctFileDiff } from "@/components/pr-inbox/octicons";
 import { PullRequestTabs } from "@/components/pr-inbox/tabs";
 import { StateBadge } from "@/components/state-badge";
 import { Button } from "@/components/ui/button";
@@ -22,10 +23,22 @@ const KINDS: Record<string, string> = {
   "threads-only": "Thread follow-up",
 };
 
-const VERDICTS: Record<string, { label: string; tone: string }> = {
-  approve: { label: "Approved", tone: "text-success" },
-  request_changes: { label: "Changes requested", tone: "text-warning" },
-  comment: { label: "Commented", tone: "text-text-muted" },
+const VERDICTS = {
+  approve: {
+    label: "Approved",
+    icon: OctCheck,
+    tone: "border-success/30 bg-success/10 text-success",
+  },
+  request_changes: {
+    label: "Changes requested",
+    icon: OctFileDiff,
+    tone: "border-warning/30 bg-warning/10 text-warning",
+  },
+  comment: {
+    label: "Commented",
+    icon: OctCommentDiscussion,
+    tone: "border-border bg-bg text-text-muted",
+  },
 };
 
 export default function ReviewHistoryPage() {
@@ -96,48 +109,83 @@ export default function ReviewHistoryPage() {
 }
 
 function RunRow({ run }: { run: PrReviewRunSummary }) {
-  const verdict = run.verdict ? VERDICTS[run.verdict] : undefined;
+  const verdict = VERDICTS[run.verdict as keyof typeof VERDICTS];
   const running = run.state === "running";
   const when = running && run.lastActivityAt ? run.lastActivityAt : run.createdAt;
+  const host = run.prUrl.includes("/merge_requests/") ? "GitLab" : "GitHub";
   return (
-    <Link
-      href={`/reviews/${run.prReviewId}`}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3 text-xs text-text-muted hover:bg-bg-hover/50 sm:grid-cols-[minmax(0,1fr)_9rem_4.5rem_4rem_9rem]"
+    <div
+      data-testid="review-run"
+      className="relative flex flex-col gap-2 px-4 py-3 text-xs text-text-muted transition-colors hover:bg-bg-hover/50 md:grid md:grid-cols-[minmax(0,1fr)_10rem_4.5rem_4rem_9rem_1.5rem] md:items-center md:gap-x-4"
     >
-      <span className="min-w-0">
-        <span className="flex text-sm font-medium text-text">
-          <span className="truncate">
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <Link
+            href={`/reviews/${run.prReviewId}`}
+            title={run.prTitle ?? undefined}
+            className="line-clamp-2 text-sm font-medium text-text-heading after:absolute after:inset-0 md:line-clamp-none md:truncate"
+          >
+            {run.prTitle ?? `Pull request #${run.prNumber}`}
+          </Link>
+          {run.prTitle && (
+            <span className="shrink-0 tabular-nums text-text-muted/70">#{run.prNumber}</span>
+          )}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
+          <span className="text-text">{KINDS[run.kind] ?? run.kind}</span>
+          <span aria-hidden className="text-text-muted/40">
+            ·
+          </span>
+          <span className="font-mono text-[11px]">
             {run.repoOwner}/{run.repoName}
           </span>
-          <span className="shrink-0 whitespace-pre"> #{run.prNumber}</span>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:contents">
+        <span title={run.errorMessage ?? undefined}>
+          {verdict ? (
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 font-medium",
+                verdict.tone,
+              )}
+            >
+              <verdict.icon className="h-3.5 w-3.5 shrink-0" />
+              {verdict.label}
+            </span>
+          ) : (
+            <StateBadge state={run.state} />
+          )}
         </span>
-        <span>{KINDS[run.kind] ?? run.kind}</span>
-      </span>
-      <span title={run.errorMessage ?? undefined}>
-        {verdict ? (
-          <span className={cn("font-medium", verdict.tone)}>{verdict.label}</span>
-        ) : (
-          <StateBadge state={run.state} />
-        )}
-      </span>
-      <span className="tabular-nums sm:text-right" title="Duration">
-        {run.startedAt && (running || run.completedAt)
-          ? formatDuration(run.startedAt, run.completedAt ?? undefined)
-          : null}
-      </span>
-      <span className="hidden tabular-nums text-right sm:block" title="Cost">
-        {run.costUsd ? `$${Number(run.costUsd).toFixed(2)}` : null}
-      </span>
-      <time
-        className="text-right"
-        dateTime={when}
-        title={new Date(when).toLocaleString()}
-        suppressHydrationWarning
-      >
-        {when === run.createdAt
-          ? formatRelativeTime(when)
-          : `Last activity ${formatRelativeTime(when)}`}
-      </time>
-    </Link>
+        <span className="tabular-nums md:text-right" title="Duration">
+          {run.startedAt && (running || run.completedAt)
+            ? formatDuration(run.startedAt, run.completedAt ?? undefined)
+            : null}
+        </span>
+        <span className="tabular-nums md:text-right" title="Cost">
+          {run.costUsd ? `$${Number(run.costUsd).toFixed(2)}` : null}
+        </span>
+        <time
+          className="ml-auto text-right"
+          dateTime={when}
+          title={new Date(when).toLocaleString()}
+          suppressHydrationWarning
+        >
+          {when === run.createdAt
+            ? formatRelativeTime(when)
+            : `Last activity ${formatRelativeTime(when)}`}
+        </time>
+        <a
+          href={run.prUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="relative z-10 rounded p-1 text-text-muted/60 hover:bg-bg-hover hover:text-text"
+          aria-label={`Open #${run.prNumber} on ${host}`}
+          title={`Open on ${host}`}
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      </div>
+    </div>
   );
 }
