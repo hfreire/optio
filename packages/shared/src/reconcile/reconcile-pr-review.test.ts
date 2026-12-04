@@ -55,6 +55,7 @@ function world(
         headSha: "old-sha",
         autoSubmitOnReady: false,
         maxAutoRereviews: 3,
+        autoReviewAllowed: true,
         ...spec,
       },
       status,
@@ -140,4 +141,34 @@ describe("reconcilePrReview — ready and stale drafts keep their rules", () => 
       reason: "stale_awaiting_user",
     });
   });
+});
+
+describe("reconcilePrReview — a PR the repo's review filters exclude", () => {
+  const excluded = { autoReviewAllowed: false };
+
+  it("marks a ready draft stale instead of re-reviewing it", () => {
+    expect(reconcilePrReview(world(PrReviewState.READY, excluded))).toMatchObject({
+      kind: "markStale",
+    });
+  });
+
+  it("marks a submitted review stale instead of re-reviewing it", () => {
+    expect(reconcilePrReview(world(PrReviewState.SUBMITTED, excluded))).toMatchObject({
+      kind: "transition",
+      to: PrReviewState.STALE,
+    });
+  });
+
+  it.each([PrReviewState.STALE, PrReviewState.WAITING_CI])("leaves a %s review alone", (state) => {
+    expect(reconcilePrReview(world(state, excluded))).toMatchObject({ kind: "noop" });
+  });
+
+  it.each([{ origin: "manual" as const }, { userEngaged: true }])(
+    "still reviews once CI finishes when a person is involved: %o",
+    (person) => {
+      expect(
+        reconcilePrReview(world(PrReviewState.WAITING_CI, { ...excluded, ...person })),
+      ).toMatchObject({ kind: "launchReviewRun" });
+    },
+  );
 });

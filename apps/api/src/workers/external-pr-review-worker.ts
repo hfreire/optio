@@ -28,15 +28,12 @@ import {
   type RepoIdentifier,
 } from "@optio/shared";
 import { getGitPlatformForRepo } from "../services/git-token-service.js";
-import {
-  launchPrReview,
-  isOptioAuthoredPr,
-  preferredReview,
-} from "../services/pr-review-service.js";
+import { launchPrReview, preferredReview } from "../services/pr-review-service.js";
 import {
   releaseHeldThreads,
   threadsAwaitingFollowUp,
 } from "../services/pr-review-thread-actions.js";
+import { passesReviewFilters } from "../services/external-review-filters.js";
 import { logger } from "../logger.js";
 import { getBullMQOptions } from "../services/redis-config.js";
 import { scheduleRepeat } from "../services/repeat-jobs.js";
@@ -49,30 +46,6 @@ const bullmqOpts = getBullMQOptions();
 const externalPrReviewQueue = new Queue("external-pr-review", {
   ...bullmqOpts,
 });
-
-type Filters = NonNullable<(typeof repos.$inferSelect)["externalReviewFilters"]>;
-
-function passesFilters(
-  pr: { draft: boolean; author: string | null; labels: string[] },
-  filters: Filters | null,
-): boolean {
-  if (!filters) return true;
-  if (filters.skipDrafts && pr.draft) return false;
-
-  const author = pr.author ?? "";
-  if (filters.includeAuthors && filters.includeAuthors.length > 0) {
-    if (!author || !filters.includeAuthors.includes(author)) return false;
-  }
-  if (filters.excludeAuthors && filters.excludeAuthors.includes(author)) return false;
-
-  const labels = pr.labels ?? [];
-  if (filters.includeLabels && filters.includeLabels.length > 0) {
-    if (!labels.some((l) => filters.includeLabels!.includes(l))) return false;
-  }
-  if (filters.excludeLabels && labels.some((l) => filters.excludeLabels!.includes(l))) return false;
-
-  return true;
-}
 
 /**
  * One sweep at a time across instances (a poller lease); a sweep that does
@@ -212,6 +185,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
             // New commits — spawn a rereview.
             if (pr.headSha && pr.headSha !== existing.headSha) {
+              if (!(await passesReviewFilters(pr, filters))) continue;
               await launchPrReview({
                 prUrl: pr.url,
                 workspaceId: repo.workspaceId ?? undefined,
@@ -223,6 +197,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
             // Waiting on CI — promote when CI clears.
             if (existing.state === PrReviewState.WAITING_CI) {
+              if (existing.origin === "auto" && !(await passesReviewFilters(pr, filters))) continue;
               const checks = await platform.getCIChecks(ri, pr.headSha).catch(() => []);
               const status = determineCheckStatus(checks);
               if (status !== "pending") {
@@ -250,8 +225,7 @@ export async function sweepExternalPrs(): Promise<void> {
 
           // No existing review — apply filters, then decide whether to
           // park in waiting_ci or launch immediately.
-          if (!passesFilters(pr, filters)) continue;
-          if (filters?.skipOptioAuthored && (await isOptioAuthoredPr(pr.url))) continue;
+          if (!(await passesReviewFilters(pr, filters))) continue;
 
           let startInWaitingCi = false;
           if (repo.externalReviewWaitForCi) {

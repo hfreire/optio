@@ -1,3 +1,4 @@
+import { passesReviewFilters } from "./external-review-filters.js";
 import { readPrReviews } from "./pr-review-state.js";
 import { awaitsPerson } from "./pr-review-thread-actions.js";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -593,31 +594,42 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
     ref,
     spec: buildPrReviewSpec(row, {
       autoSubmitOnReady: false, // read below
+      autoReviewAllowed: false, // read below
       maxAutoRereviews,
     }),
     status: await buildPrReviewStatus(row),
   };
 
   // Auto-submit is encoded in repos.externalReviewMode === 'on_pr_post'.
-  const repoRowFull = await db.select().from(repos).where(eq(repos.repoUrl, row.repoUrl)).limit(1);
+  const repoRowFull = await db
+    .select()
+    .from(repos)
+    .where(
+      and(
+        eq(repos.repoUrl, row.repoUrl),
+        row.workspaceId ? eq(repos.workspaceId, row.workspaceId) : undefined,
+      ),
+    )
+    .limit(1);
   const autoSubmitOnReady =
     repoRowFull[0]?.externalReviewMode === "on_pr_post" &&
     !awaitsPerson(row) &&
     row.reconcileAttempts < AUTO_SUBMIT_MAX_ATTEMPTS;
-  const specWithAuto: PrReviewRunSpec = {
-    ...run.spec,
-    autoSubmitOnReady,
-  };
-  const runWithAuto: Run = { ...run, spec: specWithAuto };
 
   const [prResult, recentAutoRereviewCount, activeRun] = await Promise.all([
-    loadPrStatusForReview(row).catch((err) => {
+    loadPrStatusForReview(row, repoRowFull[0]?.externalReviewFilters ?? null).catch((err) => {
       readErrors.push({ source: "pr", message: String(err) });
       return null;
     }),
     countRecentAutoRereviews(row.id).catch(() => 0),
     loadActiveReviewRun(row.id),
   ]);
+  const specWithAuto: PrReviewRunSpec = {
+    ...run.spec,
+    autoSubmitOnReady,
+    autoReviewAllowed: prResult?.autoReviewAllowed ?? false,
+  };
+  const runWithAuto: Run = { ...run, spec: specWithAuto };
 
   const stallThresholdMs = parseIntEnv("OPTIO_STALL_THRESHOLD_MS", DEFAULT_STALL_THRESHOLD_MS);
 
@@ -625,7 +637,7 @@ async function buildPrReviewSnapshot(ref: RunRef): Promise<WorldSnapshot | null>
     now,
     run: runWithAuto,
     pod: null,
-    pr: prResult,
+    pr: prResult?.pr ?? null,
     dependencies: [],
     blockingSubtasks: [],
     capacity: {
@@ -670,7 +682,7 @@ async function loadActiveReviewRun(prReviewId: string) {
 
 function buildPrReviewSpec(
   row: typeof prReviews.$inferSelect,
-  extras: { autoSubmitOnReady: boolean; maxAutoRereviews: number },
+  extras: { autoSubmitOnReady: boolean; maxAutoRereviews: number; autoReviewAllowed: boolean },
 ): PrReviewRunSpec {
   return {
     prUrl: row.prUrl,
@@ -685,6 +697,7 @@ function buildPrReviewSpec(
     headSha: row.headSha,
     autoSubmitOnReady: extras.autoSubmitOnReady,
     maxAutoRereviews: extras.maxAutoRereviews,
+    autoReviewAllowed: extras.autoReviewAllowed,
   };
 }
 
@@ -715,7 +728,10 @@ async function buildPrReviewStatus(row: typeof prReviews.$inferSelect): Promise<
   };
 }
 
-async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promise<PrStatus | null> {
+async function loadPrStatusForReview(
+  row: typeof prReviews.$inferSelect,
+  filters: (typeof repos.$inferSelect)["externalReviewFilters"],
+): Promise<{ pr: PrStatus; autoReviewAllowed: boolean } | null> {
   const parsed = parsePrUrl(row.prUrl);
   if (!parsed) return null;
   const platformResult = await getGitPlatformForRepo(row.repoUrl, { server: true }).catch(
@@ -734,7 +750,7 @@ async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promis
   const checksStatus = determineCheckStatus(checkRuns);
   const reviewResult = determineReviewStatus(reviews);
 
-  return {
+  const pr: PrStatus = {
     url: row.prUrl,
     number: parsed.prNumber,
     state: prData.merged ? "merged" : prData.state,
@@ -746,6 +762,7 @@ async function loadPrStatusForReview(row: typeof prReviews.$inferSelect): Promis
     latestReviewComments: reviewResult.comments || null,
     headSha: prData.headSha ?? null,
   };
+  return { pr, autoReviewAllowed: await passesReviewFilters(prData, filters) };
 }
 
 async function countRecentAutoRereviews(prReviewId: string): Promise<number> {

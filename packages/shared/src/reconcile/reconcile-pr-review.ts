@@ -190,6 +190,11 @@ function decideWaitingCi(snapshot: WorldSnapshot): PrReviewAction {
   if (pr.checksStatus === "pending") {
     return { kind: "noop", reason: "still_waiting_ci" };
   }
+  if (snapshot.run.kind !== "pr-review") return { kind: "noop", reason: "wrong_kind" };
+  const spec = snapshot.run.spec;
+  if (spec.origin === "auto" && !spec.userEngaged && !spec.autoReviewAllowed) {
+    return { kind: "noop", reason: "waiting_ci_filtered" };
+  }
   // CI resolved either way — go review. (Even if CI failed, the review
   // may be useful. The agent can mention the failing checks.)
   return {
@@ -237,6 +242,7 @@ function decideReady(snapshot: WorldSnapshot): PrReviewAction {
   if (pr.headSha && pr.headSha !== spec.headSha) {
     if (
       spec.origin === "auto" &&
+      spec.autoReviewAllowed &&
       !spec.userEngaged &&
       snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
     ) {
@@ -268,6 +274,7 @@ function decideStale(snapshot: WorldSnapshot): PrReviewAction {
   // Auto-origin + under cap → silently rereview. Otherwise wait for user.
   if (
     spec.origin === "auto" &&
+    spec.autoReviewAllowed &&
     !spec.userEngaged &&
     snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
   ) {
@@ -293,6 +300,7 @@ function decideSubmitted(snapshot: WorldSnapshot): PrReviewAction {
   if (pr.headSha && pr.headSha !== spec.headSha) {
     if (
       spec.origin === "auto" &&
+      spec.autoReviewAllowed &&
       !spec.userEngaged &&
       snapshot.settings.recentAutoResumeCount < spec.maxAutoRereviews
     ) {

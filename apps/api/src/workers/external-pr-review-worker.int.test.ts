@@ -233,3 +233,50 @@ describe("thread follow-up trigger", () => {
     ]);
   });
 });
+
+describe("review filters on a PR Optio already reviewed", () => {
+  beforeEach(async () => {
+    threads = [];
+    await db
+      .update(repos)
+      .set({ externalReviewFilters: { excludeAuthors: ["renovate[bot]"], skipDrafts: true } });
+  });
+
+  it("does not review a new push from an excluded author", async () => {
+    prs = [openPr({ headSha: "def", author: "renovate[bot]" })];
+    await submittedReview({ state: "stale" });
+    await sweepExternalPrs();
+    expect(launchPrReview).not.toHaveBeenCalled();
+  });
+
+  it("does not review an excluded author's PR once its CI finishes", async () => {
+    prs = [openPr({ author: "renovate[bot]" })];
+    await submittedReview({ state: "waiting_ci" });
+    await sweepExternalPrs();
+    expect(launchPrReview).not.toHaveBeenCalled();
+  });
+
+  it("still reviews a PR someone asked Optio to review once its CI finishes", async () => {
+    prs = [openPr({ author: "renovate[bot]" })];
+    await submittedReview({ state: "waiting_ci", origin: "manual" });
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("still answers replies on a PR turned back into a draft", async () => {
+    prs = [openPr({ draft: true })];
+    threads = [repliedThread];
+    await submittedReview();
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledWith(
+      expect.objectContaining({ runKind: "threads-only" }),
+    );
+  });
+
+  it("still reviews a new push from anyone else", async () => {
+    prs = [openPr({ headSha: "def" })];
+    await submittedReview({ state: "stale" });
+    await sweepExternalPrs();
+    expect(launchPrReview).toHaveBeenCalledTimes(1);
+  });
+});
