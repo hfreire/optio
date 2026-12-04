@@ -36,6 +36,7 @@ import {
   OctXCircleFill,
 } from "./octicons";
 import { PrRow } from "./row";
+import { PullRequestTabs } from "./tabs";
 import { ReviewAnyPr } from "./review-any-pr";
 import { usePrActions } from "./actions";
 import {
@@ -259,6 +260,8 @@ export function PrInbox() {
           ) : null
         }
       />
+
+      <PullRequestTabs active="open" />
 
       {data && (noHandles || editingHandles) && (
         <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4">

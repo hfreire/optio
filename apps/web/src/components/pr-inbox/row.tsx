@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Bot, Copy, ExternalLink, Loader2, MoreHorizontal, Sparkles } from "lucide-react";
 import { OctCheck, OctFileDiff, OctGitCompare, OctGitMerge, OctSync } from "./octicons";
 import type { PrInboxItem } from "@optio/shared";
+import { CopyTitleButton } from "@/components/copy-title-button";
 import { cn } from "@/lib/utils";
 import { Button, buttonClass } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -141,6 +142,7 @@ export function PrRow({
             {facts.title}
           </a>
           <span className="text-xs text-text-muted/70 shrink-0 tabular-nums">#{facts.number}</span>
+          <CopyTitleButton title={facts.title} className="-my-1 self-center" />
           {facts.draft && status.label !== "Draft" && (
             <span className="text-[10px] px-1.5 rounded-full border border-border text-text-muted shrink-0">
               Draft
