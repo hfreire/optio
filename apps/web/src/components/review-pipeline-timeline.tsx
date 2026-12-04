@@ -51,11 +51,11 @@ function deriveReviewStages(review: any, runs: any[]): PipelineStage[] {
         }`
       : undefined;
 
-  // Reviewing duration = first run startedAt → latest run completedAt
-  const reviewingStart = runs.length > 0 ? runs[runs.length - 1]?.startedAt : undefined;
-  const reviewingEnd = latestRun?.completedAt;
+  const reviewRun = runs.find((r) => r.kind !== "chat");
   const reviewingDuration =
-    reviewingStart && reviewingEnd ? formatDuration(reviewingStart, reviewingEnd) : undefined;
+    reviewRun?.startedAt && reviewRun.completedAt
+      ? formatDuration(reviewRun.startedAt, reviewRun.completedAt)
+      : undefined;
 
   return [
     {
@@ -79,7 +79,7 @@ function deriveReviewStages(review: any, runs: any[]): PipelineStage[] {
       icon: Eye,
       detail: reviewingDetail,
       duration: reviewingDuration,
-      timestamp: latestRun?.startedAt ?? latestRun?.createdAt,
+      timestamp: reviewRun?.startedAt ?? reviewRun?.createdAt,
       errorMessage:
         state === "failed" ? (review.errorMessage ?? latestRun?.errorMessage) : undefined,
     },
