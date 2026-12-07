@@ -76,6 +76,7 @@ import { getRepo } from "../services/repo-service.js";
 import { getBullMQOptions } from "../services/redis-config.js";
 import { logger } from "../logger.js";
 import { instrumentWorkerProcessor } from "../telemetry/instrument-worker.js";
+import { claudeSubscriptionGatewayEnv } from "../services/claude-subscription-gateway.js";
 
 const bullmqOpts = getBullMQOptions();
 
@@ -350,6 +351,7 @@ export function startPersistentAgentWorker() {
           await connectionShellEnv(environmentInput),
         );
 
+        Object.assign(env, claudeSubscriptionGatewayEnv(claimedAgent.agentRuntime, env));
         const agentCommand = buildAgentCommand(
           claimedAgent.agentRuntime,
           env,

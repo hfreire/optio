@@ -68,6 +68,7 @@ import { logger } from "../logger.js";
 import { instrumentWorkerProcessor } from "../telemetry/instrument-worker.js";
 
 import { getBullMQOptions } from "../services/redis-config.js";
+import { claudeSubscriptionGatewayEnv } from "../services/claude-subscription-gateway.js";
 
 const bullmqOpts = getBullMQOptions();
 
@@ -342,6 +343,7 @@ export function startWorkflowWorker() {
           // Last: a connection's shell env is the Job's own choice.
           await connectionShellEnv(environmentInput),
         );
+        Object.assign(env, claudeSubscriptionGatewayEnv(workflow.agentRuntime, env));
 
         // ── Provision pod (shared across runs within the workflow) ────
         const envSpec = workflow.environmentSpec as Record<string, string> | null;
