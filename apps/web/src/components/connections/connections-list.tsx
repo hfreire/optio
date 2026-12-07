@@ -5,6 +5,7 @@ import { Loader2, MoreHorizontal, Zap } from "lucide-react";
 import { toast } from "sonner";
 import type { ConnectionStatus, WorkEnvironmentEntry } from "@optio/shared";
 import { api } from "@/lib/api-client";
+import { isHttpUrl } from "@/lib/mcp-server";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { inputClass } from "@/components/ui/input";
@@ -444,6 +445,9 @@ function McpServerForm({
   const [args, setArgs] = useState("");
   const [env, setEnv] = useState("");
   const [install, setInstall] = useState("");
+  const [url, setUrl] = useState("");
+  const [headers, setHeaders] = useState("");
+  const [isHttp, setIsHttp] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -456,6 +460,9 @@ function McpServerForm({
         setArgs((server.args ?? []).join(" "));
         setEnv(envToLines(server.env));
         setInstall(server.installCommand ?? "");
+        setUrl(server.url ?? "");
+        setHeaders(envToLines(server.headers));
+        setIsHttp(Boolean(server.url));
         setLoaded(true);
       })
       .catch((err) => {
@@ -471,15 +478,20 @@ function McpServerForm({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!command.trim()) return;
+    if (!(isHttp ? isHttpUrl(url.trim()) : command.trim())) return;
     setSaving(true);
     try {
-      await api.updateMcpServer(entry.id, {
-        command: command.trim(),
-        args: args.split(/\s+/).filter(Boolean),
-        env: env.trim() ? parseEnvLines(env) : null,
-        installCommand: install.trim() || null,
-      });
+      await api.updateMcpServer(
+        entry.id,
+        isHttp
+          ? { url: url.trim(), headers: headers.trim() ? parseEnvLines(headers) : null }
+          : {
+              command: command.trim(),
+              args: args.split(/\s+/).filter(Boolean),
+              env: env.trim() ? parseEnvLines(env) : null,
+              installCommand: install.trim() || null,
+            },
+      );
       toast.success(`Saved ${entry.name}`);
       onSaved();
     } catch (err) {
@@ -511,51 +523,81 @@ function McpServerForm({
       className="px-4 pb-3 pl-[4.25rem] space-y-3"
       aria-label={`Edit ${entry.name}`}
     >
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          {field("Command", `mcp-${entry.id}-command`)}
-          <input
-            id={`mcp-${entry.id}-command`}
-            value={command}
-            onChange={(e) => setCommand(e.target.value)}
-            required
-            className={inputClass({ size: "sm", className: "font-mono" })}
-          />
+      {isHttp ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            {field("URL", `mcp-${entry.id}-url`)}
+            <input
+              id={`mcp-${entry.id}-url`}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              required
+              className={inputClass({ size: "sm", className: "font-mono" })}
+            />
+          </div>
+          <div>
+            {field("Headers (NAME=VALUE, one per line)", `mcp-${entry.id}-headers`)}
+            <textarea
+              id={`mcp-${entry.id}-headers`}
+              value={headers}
+              onChange={(e) => setHeaders(e.target.value)}
+              rows={3}
+              placeholder={"Authorization=Bearer ${{MY_SECRET}}"}
+              className={inputClass({ size: "sm", className: "font-mono min-h-[64px]" })}
+            />
+          </div>
         </div>
-        <div>
-          {field("Arguments", `mcp-${entry.id}-args`)}
-          <input
-            id={`mcp-${entry.id}-args`}
-            value={args}
-            onChange={(e) => setArgs(e.target.value)}
-            placeholder="-y @scope/server"
-            className={inputClass({ size: "sm", className: "font-mono" })}
-          />
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            {field("Command", `mcp-${entry.id}-command`)}
+            <input
+              id={`mcp-${entry.id}-command`}
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              required
+              className={inputClass({ size: "sm", className: "font-mono" })}
+            />
+          </div>
+          <div>
+            {field("Arguments", `mcp-${entry.id}-args`)}
+            <input
+              id={`mcp-${entry.id}-args`}
+              value={args}
+              onChange={(e) => setArgs(e.target.value)}
+              placeholder="-y @scope/server"
+              className={inputClass({ size: "sm", className: "font-mono" })}
+            />
+          </div>
+          <div>
+            {field("Environment (KEY=VALUE, one per line)", `mcp-${entry.id}-env`)}
+            <textarea
+              id={`mcp-${entry.id}-env`}
+              value={env}
+              onChange={(e) => setEnv(e.target.value)}
+              rows={3}
+              placeholder={"API_URL=https://…\nTOKEN=${{MY_SECRET}}"}
+              className={inputClass({ size: "sm", className: "font-mono min-h-[64px]" })}
+            />
+          </div>
+          <div>
+            {field("Install command", `mcp-${entry.id}-install`)}
+            <input
+              id={`mcp-${entry.id}-install`}
+              value={install}
+              onChange={(e) => setInstall(e.target.value)}
+              placeholder="npm install -g @scope/server"
+              className={inputClass({ size: "sm", className: "font-mono" })}
+            />
+          </div>
         </div>
-        <div>
-          {field("Environment (KEY=VALUE, one per line)", `mcp-${entry.id}-env`)}
-          <textarea
-            id={`mcp-${entry.id}-env`}
-            value={env}
-            onChange={(e) => setEnv(e.target.value)}
-            rows={3}
-            placeholder={"API_URL=https://…\nTOKEN=${{MY_SECRET}}"}
-            className={inputClass({ size: "sm", className: "font-mono min-h-[64px]" })}
-          />
-        </div>
-        <div>
-          {field("Install command", `mcp-${entry.id}-install`)}
-          <input
-            id={`mcp-${entry.id}-install`}
-            value={install}
-            onChange={(e) => setInstall(e.target.value)}
-            placeholder="npm install -g @scope/server"
-            className={inputClass({ size: "sm", className: "font-mono" })}
-          />
-        </div>
-      </div>
+      )}
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!command.trim() || saving}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={!(isHttp ? isHttpUrl(url.trim()) : command.trim()) || saving}
+        >
           {saving && <Loader2 className="animate-spin" />}
           Save
         </Button>

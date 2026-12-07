@@ -31,7 +31,12 @@ import {
   type TemplateLookup,
 } from "../utils/connection-template.js";
 import { isReservedPodEnvName, VALID_ENV_NAME } from "../utils/pod-env.js";
-import { buildMcpJsonContent, getMcpServersForTask, listMcpServers } from "./mcp-server-service.js";
+import {
+  buildMcpJsonContent,
+  getMcpServersForTask,
+  listMcpServers,
+  mcpServerDetail,
+} from "./mcp-server-service.js";
 import { buildSkillSetupFiles, getSkillsForTask, listSkills } from "./skill-service.js";
 import { getInstalledSkillsForTask, listInstalledSkills } from "./installed-skill-service.js";
 import { getRepoByUrl } from "./repo-service.js";
@@ -39,7 +44,11 @@ import { retrieveSecretWithFallback } from "./secret-service.js";
 import { issueControllerToken } from "./controller-auth.js";
 import { canUse, type Actor } from "./ownership.js";
 import { connectionCatalog } from "./connection-catalog-service.js";
-import { codexMcpConfigToml, OPTIO_CODEX_HOME } from "../utils/codex-config.js";
+import {
+  codexMcpConfigToml,
+  OPTIO_CODEX_HOME,
+  type McpServerEntry,
+} from "../utils/codex-config.js";
 import { withOpencodeRules, writesOpencodeRunConfig } from "./opencode-run-setup.js";
 import {
   carriesEnv,
@@ -83,7 +92,7 @@ export interface AgentEnvironmentInput {
   controllerRunKind?: "work-run" | "turn" | "session-turn";
 }
 
-type McpEntry = { command: string; args: string[]; env?: Record<string, string> };
+type McpEntry = McpServerEntry & { type?: "http" };
 type Log = Pick<typeof logger, "info" | "warn">;
 
 /** The scope MCP servers and skills match: no repo matches only the global ones. */
@@ -408,8 +417,8 @@ export async function buildAgentEnvironment(
     };
   }
   if (Object.keys(mcp).length > 0) {
-    // The file can carry credentials (a server's env): readable by the agent only.
-    const sensitive = Object.values(mcp).some((s) => s.env && Object.keys(s.env).length > 0);
+    // The file can carry credentials (a server's env or headers): readable by the agent only.
+    const sensitive = carriesEnv(mcp);
     setupFiles.push({
       path: ".mcp.json",
       content: JSON.stringify({ mcpServers: mcp }, null, 2),
@@ -621,7 +630,7 @@ export async function environmentOptions(
     .map((s) => ({
       id: s.id,
       name: s.name,
-      detail: [s.command, ...s.args].join(" "),
+      detail: mcpServerDetail(s),
       scope: scopeLabel(s.scope),
       default: on.has(s.id),
       ...(s.ownerUserId ? { private: true } : {}),

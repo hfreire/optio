@@ -112,6 +112,71 @@ describe("renderers", () => {
     });
   });
 
+  describe("HTTP servers", () => {
+    const http = {
+      docs: { command: "docs-mcp", args: [] },
+      remote: { url: "http://mcp.ai:8080/mcp" },
+      authed: { url: "https://x.test/mcp", headers: { Authorization: "Bearer t" } },
+    };
+
+    it("Gemini: httpUrl and headers, trusted", () => {
+      const json = JSON.parse(geminiSettingsJson({}, http));
+      expect(json.mcpServers.remote).toEqual({ httpUrl: "http://mcp.ai:8080/mcp", trust: true });
+      expect(json.mcpServers.authed).toEqual({
+        httpUrl: "https://x.test/mcp",
+        headers: { Authorization: "Bearer t" },
+        trust: true,
+      });
+    });
+
+    it("OpenCode: type remote", () => {
+      const json = JSON.parse(opencodeConfigJson(http));
+      expect(json.mcp.remote).toEqual({
+        type: "remote",
+        url: "http://mcp.ai:8080/mcp",
+        enabled: true,
+      });
+      expect(json.mcp.authed).toEqual({
+        type: "remote",
+        url: "https://x.test/mcp",
+        headers: { Authorization: "Bearer t" },
+        enabled: true,
+      });
+    });
+
+    it("Cursor and Pi: url and headers", () => {
+      for (const text of [cursorMcpJson(http), piMcpJson(http)]) {
+        const json = JSON.parse(text);
+        expect(json.mcpServers.remote).toEqual({ url: "http://mcp.ai:8080/mcp" });
+        expect(json.mcpServers.authed).toEqual({
+          url: "https://x.test/mcp",
+          headers: { Authorization: "Bearer t" },
+        });
+      }
+    });
+
+    it("Copilot: type http with every tool", () => {
+      const json = JSON.parse(copilotMcpConfigJson(http));
+      expect(json.mcpServers.authed).toEqual({
+        type: "http",
+        url: "https://x.test/mcp",
+        headers: { Authorization: "Bearer t" },
+        tools: ["*"],
+      });
+      expect(json.mcpServers.remote).toEqual({
+        type: "http",
+        url: "http://mcp.ai:8080/mcp",
+        tools: ["*"],
+      });
+    });
+
+    it("carries credentials when a header or env is set", () => {
+      expect(carriesEnv(http)).toBe(true);
+      expect(carriesEnv({ remote: http.remote })).toBe(false);
+      expect(carriesEnv({ r: { url: "http://x", headers: {} } })).toBe(false);
+    });
+  });
+
   it("keeps hostile names and values as data", () => {
     const hostile = {
       'a"b\n$(id)': { command: "x", args: ["'; rm -rf /"], env: { K: '"}' } },

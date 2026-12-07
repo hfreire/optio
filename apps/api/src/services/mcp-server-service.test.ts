@@ -35,6 +35,7 @@ import {
   getMcpServersForTask,
   resolveSecretRefs,
   buildMcpJsonContent,
+  mcpServerDetail,
 } from "./mcp-server-service.js";
 
 const makeRow = (overrides: Partial<Record<string, unknown>> = {}) => ({
@@ -125,6 +126,34 @@ describe("mcp-server-service", () => {
 
       expect(result.name).toBe("test-server");
       expect(result.command).toBe("npx");
+    });
+
+    it("creates an HTTP server with a url and headers and no command", async () => {
+      let capturedValues: any;
+      (db.insert as any) = vi.fn().mockReturnValue({
+        values: vi.fn().mockImplementation((vals: any) => {
+          capturedValues = vals;
+          return {
+            returning: vi
+              .fn()
+              .mockResolvedValue([
+                makeRow({ command: null, args: [], url: "http://x/mcp", headers: { A: "b" } }),
+              ]),
+          };
+        }),
+      });
+
+      const result = await createMcpServer({
+        name: "remote",
+        url: "http://x/mcp",
+        headers: { A: "b" },
+      });
+
+      expect(capturedValues.url).toBe("http://x/mcp");
+      expect(capturedValues.headers).toEqual({ A: "b" });
+      expect(capturedValues.command).toBeUndefined();
+      expect(result.url).toBe("http://x/mcp");
+      expect(result.headers).toEqual({ A: "b" });
     });
 
     it("creates a repo-scoped server", async () => {
@@ -317,6 +346,41 @@ describe("mcp-server-service", () => {
       expect(parsed.mcpServers["my-server"].env.KEY).toBe("resolved");
     });
 
+    it("writes an HTTP server as type http with its url and resolved headers", async () => {
+      vi.mocked(retrieveSecret).mockResolvedValue("tok");
+      const base = {
+        id: "s-2",
+        scope: "global",
+        repoUrl: null,
+        workspaceId: null,
+        enabled: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const result = await buildMcpJsonContent(
+        [
+          { ...base, name: "plain", url: "http://mcp.ai:8080/mcp", args: [] },
+          {
+            ...base,
+            name: "authed",
+            url: "https://x.test/mcp",
+            args: [],
+            headers: { Authorization: "Bearer ${{API_TOKEN}}" },
+          },
+        ],
+        "https://github.com/o/r",
+      );
+      const parsed = JSON.parse(result);
+
+      expect(parsed.mcpServers.plain).toEqual({ type: "http", url: "http://mcp.ai:8080/mcp" });
+      expect(parsed.mcpServers.authed).toEqual({
+        type: "http",
+        url: "https://x.test/mcp",
+        headers: { Authorization: "Bearer tok" },
+      });
+    });
+
     it("omits env when no env vars", async () => {
       const servers = [
         {
@@ -406,5 +470,15 @@ describe("mcp-server-service", () => {
       ).mcpServers["srv-ws-founding"];
       expect(founding.env.A).toBe("deployment-AWS_SECRET_ACCESS_KEY");
     });
+  });
+});
+
+describe("mcpServerDetail", () => {
+  it("is the URL of an HTTP server", () => {
+    expect(mcpServerDetail({ command: null, args: [], url: "http://h/mcp" })).toBe("http://h/mcp");
+  });
+
+  it("is the command line of a stdio server", () => {
+    expect(mcpServerDetail({ command: "npx", args: ["-y", "x"], url: null })).toBe("npx -y x");
   });
 });

@@ -10,11 +10,11 @@
  *
  * | Runtime                   | Reads                                                                 | Shape                                                                                   |
  * | ------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
- * | Codex 0.160               | `$CODEX_HOME/config.toml`                                             | `[mcp_servers.<name>]` tables (`codex-config.ts`)                                       |
- * | Gemini CLI 0.62           | `$GEMINI_CLI_HOME/.gemini/settings.json` (the user settings file)     | `mcpServers: { <name>: { command, args, env, trust } }`                                 |
- * | OpenCode 1.14             | `$OPENCODE_CONFIG` (merged after the global, before the project file) | `mcp: { <name>: { type: "local", command: [cmd, ...args], environment, enabled } }`     |
- * | Cursor CLI 2026.10        | `<project>/.cursor/mcp.json` (merged over `~/.cursor/mcp.json`)       | `mcpServers: { <name>: { command, args, env } }`; `--approve-mcps` skips the approval   |
- * | GitHub Copilot CLI 1.0.20 | `--additional-mcp-config @<file>` (adds to `~/.copilot/mcp-config.json`) | `mcpServers: { <name>: { type: "local", command, args, env, tools: ["*"] } }`        |
+ * | Codex 0.160               | `$CODEX_HOME/config.toml`                                             | `[mcp_servers.<name>]` tables (`codex-config.ts`); HTTP: `url` + `[….http_headers]`     |
+ * | Gemini CLI 0.62           | `$GEMINI_CLI_HOME/.gemini/settings.json` (the user settings file)     | `mcpServers: { <name>: { command, args, env, trust } }`; HTTP: `{ httpUrl, headers, trust }` |
+ * | OpenCode 1.14             | `$OPENCODE_CONFIG` (merged after the global, before the project file) | `mcp: { <name>: { type: "local", command: [cmd, ...args], environment, enabled } }`; HTTP: `{ type: "remote", url, headers, enabled }` |
+ * | Cursor CLI 2026.10        | `<project>/.cursor/mcp.json` (merged over `~/.cursor/mcp.json`)       | `mcpServers: { <name>: { command, args, env } }`; HTTP: `{ url, headers }`; `--approve-mcps` skips the approval |
+ * | GitHub Copilot CLI 1.0.20 | `--additional-mcp-config @<file>` (adds to `~/.copilot/mcp-config.json`) | `mcpServers: { <name>: { type: "local", command, args, env, tools: ["*"] } }`; HTTP: `{ type: "http", url, headers, tools: ["*"] }` |
  *
  * Sources: Gemini's bundle reads `GEMINI_CLI_HOME` in place of the home
  * directory for every path under `.gemini` (`homedir()` in
@@ -45,10 +45,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { shellQuote } from "@optio/shared";
 import { opencodeHeadlessEnabled, opencodeHeadlessPermission } from "@optio/agent-adapters";
-import type { CodexMcpServer } from "./codex-config.js";
-
-/** An MCP server as `.mcp.json` carries it (stdio only). */
-type McpStdioServer = CodexMcpServer;
+import { isHttpEntry, type McpServerEntry } from "./codex-config.js";
 
 /** The run's own directory under the agent's home; removed when the run ends. */
 export const OPTIO_RUN_HOME = "OPTIO_RUN_HOME";
@@ -114,10 +111,13 @@ export function copilotMcpConfigFlag(env: Record<string, string>): string {
   return file ? ` --additional-mcp-config ${shellQuote(`@${file}`)}` : "";
 }
 
-type Servers = Record<string, McpStdioServer>;
+type Servers = Record<string, McpServerEntry>;
 
 const withEnv = <T extends object>(base: T, env: Record<string, string> | undefined) =>
   env && Object.keys(env).length > 0 ? { ...base, env } : base;
+
+const withHeaders = <T extends object>(base: T, headers: Record<string, string> | undefined) =>
+  headers && Object.keys(headers).length > 0 ? { ...base, headers } : base;
 
 /**
  * Gemini's `settings.json`: `base` (the adapter's own settings — auth,
@@ -127,7 +127,9 @@ const withEnv = <T extends object>(base: T, env: Record<string, string> | undefi
 export function geminiSettingsJson(base: Record<string, unknown>, servers: Servers): string {
   const mcpServers: Record<string, unknown> = {};
   for (const [name, s] of Object.entries(servers)) {
-    mcpServers[name] = withEnv({ command: s.command, args: s.args, trust: true }, s.env);
+    mcpServers[name] = isHttpEntry(s)
+      ? withHeaders({ httpUrl: s.url, trust: true }, s.headers)
+      : withEnv({ command: s.command, args: s.args, trust: true }, s.env);
   }
   return JSON.stringify({ ...base, mcpServers }, null, 2);
 }
@@ -142,12 +144,14 @@ export function geminiSettingsJson(base: Record<string, unknown>, servers: Serve
 export function opencodeConfigJson(servers: Servers): string {
   const mcp: Record<string, unknown> = {};
   for (const [name, s] of Object.entries(servers)) {
-    mcp[name] = {
-      type: "local",
-      command: [s.command, ...s.args],
-      ...(s.env && Object.keys(s.env).length > 0 ? { environment: s.env } : {}),
-      enabled: true,
-    };
+    mcp[name] = isHttpEntry(s)
+      ? withHeaders({ type: "remote", url: s.url, enabled: true }, s.headers)
+      : {
+          type: "local",
+          command: [s.command, ...s.args],
+          ...(s.env && Object.keys(s.env).length > 0 ? { environment: s.env } : {}),
+          enabled: true,
+        };
   }
   // The headless permissions only when the deployment turns them on
   // (agent-adapters opencode-headless.ts); otherwise the file as before.
@@ -169,7 +173,9 @@ export function opencodeConfigJson(servers: Servers): string {
 export function cursorMcpJson(servers: Servers): string {
   const mcpServers: Record<string, unknown> = {};
   for (const [name, s] of Object.entries(servers)) {
-    mcpServers[name] = withEnv({ command: s.command, args: s.args }, s.env);
+    mcpServers[name] = isHttpEntry(s)
+      ? withHeaders({ url: s.url }, s.headers)
+      : withEnv({ command: s.command, args: s.args }, s.env);
   }
   return JSON.stringify({ mcpServers }, null, 2);
 }
@@ -187,7 +193,9 @@ export function piMcpJson(servers: Servers): string {
     }
     while (seen.has(canonical(name))) name += "_";
     seen.add(canonical(name));
-    mcpServers[name] = withEnv({ command: server.command, args: server.args }, server.env);
+    mcpServers[name] = isHttpEntry(server)
+      ? withHeaders({ url: server.url }, server.headers)
+      : withEnv({ command: server.command, args: server.args }, server.env);
   }
   return JSON.stringify({ mcpServers }, null, 2);
 }
@@ -196,18 +204,23 @@ export function piMcpJson(servers: Servers): string {
 export function copilotMcpConfigJson(servers: Servers): string {
   const mcpServers: Record<string, unknown> = {};
   for (const [name, s] of Object.entries(servers)) {
-    mcpServers[name] = {
-      type: "local",
-      command: s.command,
-      args: s.args,
-      ...(s.env && Object.keys(s.env).length > 0 ? { env: s.env } : {}),
-      tools: ["*"],
-    };
+    mcpServers[name] = isHttpEntry(s)
+      ? { ...withHeaders({ type: "http", url: s.url }, s.headers), tools: ["*"] }
+      : {
+          type: "local",
+          command: s.command,
+          args: s.args,
+          ...(s.env && Object.keys(s.env).length > 0 ? { env: s.env } : {}),
+          tools: ["*"],
+        };
   }
   return JSON.stringify({ mcpServers }, null, 2);
 }
 
-/** Whether any server carries env (credentials): its file is then owner-only. */
+/** Whether any server carries env or headers (credentials): its file is then owner-only. */
 export function carriesEnv(servers: Servers): boolean {
-  return Object.values(servers).some((s) => s.env && Object.keys(s.env).length > 0);
+  return Object.values(servers).some((s) => {
+    const secrets = isHttpEntry(s) ? s.headers : s.env;
+    return secrets && Object.keys(secrets).length > 0;
+  });
 }
