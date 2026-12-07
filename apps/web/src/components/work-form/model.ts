@@ -133,7 +133,12 @@ export function eventGaps(e: EventTrigger): SentenceField[] {
     (e.type === "linear" && c.othersOnly === true);
   const key = IDENTITY_KEY[e.type];
   const identity = key ? String(c[key] ?? "").trim() : "";
-  if (personal && !identity) return ["identity"];
+  const teamsOnly =
+    e.type === "github" &&
+    Array.isArray(c.teams) &&
+    c.teams.length > 0 &&
+    events.every((k) => k === "review_requested");
+  if (personal && !identity && !teamsOnly) return ["identity"];
   return [];
 }
 

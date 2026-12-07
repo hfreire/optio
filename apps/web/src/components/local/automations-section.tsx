@@ -882,6 +882,7 @@ function AddTriggerForm({
     Array.isArray(c.events) && type === "github" ? (c.events as string[]) : ["review_requested"],
   );
   const [ghLogin, setGhLogin] = useState(String(c.login ?? ""));
+  const [ghTeams, setGhTeams] = useState(Array.isArray(c.teams) ? c.teams.join(", ") : "");
   const [ghRepos, setGhRepos] = useState(Array.isArray(c.repos) ? c.repos.join(", ") : "");
   const [ghPostedBy, setGhPostedBy] = useState(
     c.postedBy === "bots" || c.postedBy === "anyone" ? c.postedBy : "people",
@@ -897,6 +898,9 @@ function AddTriggerForm({
   const [ghSeverities, setGhSeverities] = useState(
     Array.isArray(c.severities) ? c.severities.join(", ") : "",
   );
+  const ghLoginRequired =
+    ghEvents.some((e) => GITHUB_KINDS.find((k) => k.value === e)?.personal) &&
+    !(ghTeams.trim() && ghEvents.every((e) => e === "review_requested"));
   // slack
   const [channelId, setChannelId] = useState(String(c.channelId ?? ""));
   const [keyword, setKeyword] = useState(String(c.keyword ?? ""));
@@ -1016,7 +1020,11 @@ function AddTriggerForm({
       case "github": {
         if (ghEvents.length === 0) return "Pick at least one GitHub event";
         const personal = ghEvents.some((e) => GITHUB_KINDS.find((k) => k.value === e)?.personal);
-        if (personal && !ghLogin.trim()) return "Your GitHub username is required for those events";
+        const teams = list(ghTeams);
+        const teamsOnly = teams.length > 0 && ghEvents.every((e) => e === "review_requested");
+        if (personal && !teamsOnly && !ghLogin.trim()) {
+          return "Your GitHub username is required for those events";
+        }
         const r = list(ghRepos);
         const b = list(branches);
         const w = list(workflows);
@@ -1028,6 +1036,7 @@ function AddTriggerForm({
         return {
           events: ghEvents,
           ...(ghLogin.trim() ? { login: ghLogin.trim().replace(/^@/, "") } : {}),
+          ...(ghEvents.includes("review_requested") && teams.length ? { teams } : {}),
           ...(r.length ? { repos: r } : {}),
           ...(b.length ? { branches: b } : {}),
           ...(w.length ? { workflows: w } : {}),
@@ -1289,11 +1298,8 @@ function AddTriggerForm({
               value={ghLogin}
               onChange={(e) => setGhLogin(e.target.value)}
               placeholder="your GitHub username"
-              required={ghEvents.some((e) => GITHUB_KINDS.find((k) => k.value === e)?.personal)}
-              aria-invalid={
-                ghEvents.some((e) => GITHUB_KINDS.find((k) => k.value === e)?.personal) &&
-                !ghLogin.trim()
-              }
+              required={ghLoginRequired}
+              aria-invalid={ghLoginRequired && !ghLogin.trim()}
               className={cn(smallInput, "flex-1 font-mono aria-[invalid=true]:border-error/60")}
             />
             <input
@@ -1304,6 +1310,16 @@ function AddTriggerForm({
               className={cn(smallInput, "flex-1 font-mono")}
             />
           </div>
+          {ghEvents.includes("review_requested") && (
+            <input
+              type="text"
+              value={ghTeams}
+              onChange={(e) => setGhTeams(e.target.value)}
+              placeholder="also when these teams are asked, e.g. acme/backend (optional)"
+              aria-label="Review-request teams"
+              className={cn(smallInput, "w-full font-mono")}
+            />
+          )}
           <div className="flex gap-2">
             <input
               type="text"

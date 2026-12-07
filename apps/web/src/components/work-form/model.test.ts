@@ -233,6 +233,13 @@ suite("the sentence", () => {
       eventGaps({ type: "github", config: { events: ["review_requested"], ...config } });
     expect(gh({ login: "" })).toEqual(["identity"]);
     expect(gh({ login: "octocat" })).toEqual([]);
+    expect(gh({ login: "", teams: ["acme/int"] })).toEqual([]);
+    expect(
+      eventGaps({
+        type: "github",
+        config: { events: ["review_requested", "mentioned"], login: "", teams: ["acme/int"] },
+      }),
+    ).toEqual(["identity"]);
     expect(eventGaps({ type: "github", config: { events: ["pr_opened"], login: "" } })).toEqual([]);
     expect(eventGaps({ type: "linear", config: { events: ["assigned"], user: "" } })).toEqual([
       "identity",
