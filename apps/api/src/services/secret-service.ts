@@ -350,6 +350,9 @@ export async function storeSecret(
   }
 }
 
+/** A secret that is not stored for the asked name and scope. */
+export class SecretNotFoundError extends Error {}
+
 export async function retrieveSecret(
   name: string,
   scope = "global",
@@ -378,7 +381,7 @@ export async function retrieveSecret(
     .select()
     .from(secrets)
     .where(and(...conditions));
-  if (!secret) throw new Error(`Secret not found: ${name} (scope: ${scope})`);
+  if (!secret) throw new SecretNotFoundError(`Secret not found: ${name} (scope: ${scope})`);
 
   const aad = buildSecretAAD(name, scope, workspaceId);
   return decrypt(
@@ -516,7 +519,7 @@ export async function retrieveSecretVersioned(
         isNull(secrets.userId),
       ),
     );
-  if (!secret) throw new Error(`Secret not found: ${name} (scope: ${scope})`);
+  if (!secret) throw new SecretNotFoundError(`Secret not found: ${name} (scope: ${scope})`);
   const value = decrypt(
     {
       alg: secret.alg ?? ALG_AES_256_GCM_V1,
@@ -822,7 +825,7 @@ export async function retrieveSecretWithFallback(
   }
   // Step 3: global fallback
   if (opts?.pickedByWork && !(await mayUseDeploymentSecrets(workspaceId))) {
-    throw new Error(`Secret not found: ${name} (scope: ${scope})`);
+    throw new SecretNotFoundError(`Secret not found: ${name} (scope: ${scope})`);
   }
   return retrieveSecret(name, scope);
 }
