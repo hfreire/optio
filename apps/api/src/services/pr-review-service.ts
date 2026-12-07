@@ -894,7 +894,12 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   const followUp = run.kind === "threads-only";
   // The agent's final message is its report to the operator, never a review body.
   if (!followUp && !parsed) {
-    await failReviewForRun(run, "no_draft", "The agent wrote no review draft");
+    const message = "The agent wrote no review draft";
+    await db
+      .update(prReviewRuns)
+      .set({ state: PrReviewRunState.FAILED, errorMessage: message, updatedAt: new Date() })
+      .where(eq(prReviewRuns.id, runId));
+    await failReviewForRun(run, "no_draft", message);
     return;
   }
 
@@ -903,8 +908,8 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
     if (parsed?.verdict && ["approve", "request_changes", "comment"].includes(parsed.verdict)) {
       updates.verdict = parsed.verdict;
     }
-    if (typeof parsed?.summary === "string") updates.summary = parsed.summary;
-    if (Array.isArray(parsed?.fileComments)) updates.fileComments = parsed.fileComments;
+    updates.summary = typeof parsed?.summary === "string" ? parsed.summary : "";
+    updates.fileComments = Array.isArray(parsed?.fileComments) ? parsed.fileComments : [];
   }
   const draftedActions = parsed ? parseThreadActions(parsed.threadActions) : null;
   const threadActions =

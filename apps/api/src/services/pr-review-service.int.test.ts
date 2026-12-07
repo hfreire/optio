@@ -132,5 +132,30 @@ describe("parseReviewOutput", () => {
     const [updated] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
     expect(updated.state).toBe("failed");
     expect(updated.summary ?? "").not.toContain("review-draft");
+    const [failedRun] = await db.select().from(prReviewRuns).where(eq(prReviewRuns.id, run.id));
+    expect(failedRun).toMatchObject({
+      state: "failed",
+      errorMessage: "The agent wrote no review draft",
+    });
+  });
+
+  it("clears an earlier summary when the new draft has none", async () => {
+    const review = await insertReview("https://github.com/o/r/pull/14", "reviewing", new Date());
+    await db
+      .update(prReviews)
+      .set({ summary: "Two bugs.", fileComments: [{ path: "a.ts", line: 1, body: "Bug." }] })
+      .where(eq(prReviews.id, review.id));
+    const [run] = await db
+      .insert(prReviewRuns)
+      .values({ prReviewId: review.id, kind: "rereview", resultSummary: report })
+      .returning();
+    await parseReviewOutput(run.id, JSON.stringify({ verdict: "approve" }));
+    const [updated] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
+    expect(updated).toMatchObject({
+      state: "ready",
+      verdict: "approve",
+      summary: "",
+      fileComments: [],
+    });
   });
 });
