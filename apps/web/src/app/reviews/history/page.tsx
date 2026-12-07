@@ -62,7 +62,8 @@ export default function ReviewHistoryPage() {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const latestRequest = useRef(0);
+  const sent = useRef(0);
+  const shown = useRef(0);
 
   useEffect(() => {
     const next = query.trim();
@@ -74,26 +75,31 @@ export default function ReviewHistoryPage() {
     return () => clearTimeout(timer);
   }, [query, search]);
 
-  // Only the newest request may write, so a slow poll can't overwrite a newer filter's results.
+  // Show an answer unless a newer one was shown or the filters changed since it was sent.
   const load = useCallback(async () => {
-    const request = ++latestRequest.current;
+    const request = ++sent.current;
+    const claimNewest = () => {
+      if (request <= shown.current) return false;
+      shown.current = request;
+      return true;
+    };
     try {
       const res = await api.listRecentReviewRuns({
         limit,
         repoUrl: repoUrl || undefined,
         search: search || undefined,
       });
-      if (request !== latestRequest.current) return;
+      if (!claimNewest()) return;
       setRuns(res.runs);
       setRepos(res.repos.map((r) => ({ id: r.repoUrl, fullName: r.fullName })));
       setError(null);
     } catch (err) {
-      if (request === latestRequest.current)
-        setError(err instanceof Error ? err.message : String(err));
+      if (claimNewest()) setError(err instanceof Error ? err.message : String(err));
     }
   }, [limit, repoUrl, search]);
 
   useEffect(() => {
+    shown.current = sent.current;
     void load();
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") void load();

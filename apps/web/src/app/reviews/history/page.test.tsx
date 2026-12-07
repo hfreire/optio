@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { PrReviewRunSummary } from "@/lib/api-client";
 
 const listRecentReviewRuns = vi.hoisted(() => vi.fn());
@@ -184,6 +184,73 @@ describe("Pull request history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("feat: dark mode")).toBeTruthy();
     expect(listRecentReviewRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a response that arrives after the next poll has started", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    let answerFirst: (value: unknown) => void = () => {};
+    listRecentReviewRuns
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockReturnValue(new Promise(() => {}));
+    render(<ReviewHistoryPage />);
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(listRecentReviewRuns).toHaveBeenCalledTimes(2);
+    await act(async () => answerFirst({ repos: [], runs: [run({})] }));
+    expect(screen.getByTestId("review-run")).toBeTruthy();
+  });
+
+  it("keeps a newer answer when an older request answers late", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    let answerFirst: (value: unknown) => void = () => {};
+    listRecentReviewRuns
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = resolve)))
+      .mockResolvedValueOnce({ repos: [], runs: [run({ prTitle: "fresh" })] });
+    render(<ReviewHistoryPage />);
+    await act(async () => vi.advanceTimersByTime(15_000));
+    expect(screen.getByText("fresh")).toBeTruthy();
+    await act(async () => answerFirst({ repos: [], runs: [run({ prTitle: "stale" })] }));
+    expect(screen.queryByText("stale")).toBeNull();
+    expect(screen.getByText("fresh")).toBeTruthy();
+  });
+
+  it("ignores a late failure from an older request", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    let failFirst: (reason: Error) => void = () => {};
+    listRecentReviewRuns
+      .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
+      .mockResolvedValueOnce({ repos: [], runs: [run({ prTitle: "fresh" })] });
+    render(<ReviewHistoryPage />);
+    await act(async () => vi.advanceTimersByTime(15_000));
+    await act(async () => failFirst(new Error("Server is down")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("fresh")).toBeTruthy();
+  });
+
+  it("ignores a refresh that answers after the repo filter changed", async () => {
+    const repos = ["api", "web"].map((name) => ({
+      repoUrl: `https://github.com/acme/${name}`,
+      fullName: `acme/${name}`,
+    }));
+    let answerRefresh: (value: unknown) => void = () => {};
+    let answerFilter: (value: unknown) => void = () => {};
+    listRecentReviewRuns
+      .mockResolvedValueOnce({ repos, runs: [run({})] })
+      .mockReturnValueOnce(new Promise((resolve) => (answerRefresh = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (answerFilter = resolve)));
+    render(<ReviewHistoryPage />);
+    await screen.findByTestId("review-run");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByText("acme/api", { selector: "button, button *" }));
+    await act(async () => answerRefresh({ repos, runs: [run({ prTitle: "stale" })] }));
+    expect(screen.queryByText("stale")).toBeNull();
+    await act(async () =>
+      answerFilter({
+        repos,
+        runs: [run({ id: "api", prTitle: "feat: add search", repoName: "api" })],
+      }),
+    );
+    expect(screen.getAllByTestId("review-run")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "feat: add search" })).toBeTruthy();
   });
 
   it("says so when the list cannot be loaded", async () => {
