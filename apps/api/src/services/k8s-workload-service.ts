@@ -111,8 +111,9 @@ export class K8sWorkloadManager {
     spec: ContainerSpec;
     homePvcSize?: string;
     homePvcStorageClass?: string;
+    pvcLabels?: Record<string, string>;
   }): Promise<{ name: string; replicas: number }> {
-    const { name, spec, homePvcSize, homePvcStorageClass } = opts;
+    const { name, spec, homePvcSize, homePvcStorageClass, pvcLabels } = opts;
 
     logger.info({ name, serviceAccountName: spec.serviceAccountName }, "ensureStatefulSet called");
 
@@ -199,7 +200,11 @@ export class K8sWorkloadManager {
       updateStrategy: { type: "OnDelete" },
       selector: { matchLabels },
       template: podTemplate,
-      volumeClaimTemplates: this.buildVolumeClaimTemplates(homePvcSize, homePvcStorageClass),
+      volumeClaimTemplates: this.buildVolumeClaimTemplates(
+        homePvcSize,
+        homePvcStorageClass,
+        pvcLabels,
+      ),
     };
 
     logger.info(
@@ -768,6 +773,7 @@ export class K8sWorkloadManager {
   private buildVolumeClaimTemplates(
     sizeGi?: string,
     storageClass?: string,
+    labels: Record<string, string> = {},
   ): V1PersistentVolumeClaim[] {
     const pvc = new V1PersistentVolumeClaim();
     pvc.metadata = new V1ObjectMeta();
@@ -775,6 +781,7 @@ export class K8sWorkloadManager {
     pvc.metadata.labels = {
       "managed-by": "optio",
       "optio.type": "home-pvc",
+      ...labels,
     };
 
     const pvcSpec = new V1PersistentVolumeClaimSpec();

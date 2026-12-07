@@ -5,7 +5,7 @@
  *
  *  - kubeconfig: /api/cluster/* read (and /api/cluster/update patches) the
  *    real cluster, the boot-time metrics probe calls it, and the shared
- *    directory / network policy code shells out to `kubectl` against it;
+ *    directory / network policy code creates and deletes objects in it;
  *  - Claude login: auth-service reads the Keychain (`security`) and
  *    ~/.claude/.credentials.json, so /api/auth/status, /api/auth/usage and the
  *    token-validation worker would send the real OAuth token to Anthropic,
