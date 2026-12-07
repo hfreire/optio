@@ -891,14 +891,25 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   const parsed =
     extractVerdictJson(draftFile) ?? extractVerdictJson(logs.map((l) => l.content).join("\n"));
 
-  const updates: Record<string, unknown> = { updatedAt: new Date() };
   const followUp = run.kind === "threads-only";
+  // The agent's final message is its report to the operator, never a review body.
+  if (!followUp && !parsed) {
+    const message = "The agent wrote no review draft";
+    await db
+      .update(prReviewRuns)
+      .set({ state: PrReviewRunState.FAILED, errorMessage: message, updatedAt: new Date() })
+      .where(eq(prReviewRuns.id, runId));
+    await failReviewForRun(run, "no_draft", message);
+    return;
+  }
+
+  const updates: Record<string, unknown> = { updatedAt: new Date() };
   if (!followUp) {
     if (parsed?.verdict && ["approve", "request_changes", "comment"].includes(parsed.verdict)) {
       updates.verdict = parsed.verdict;
     }
-    if (typeof parsed?.summary === "string") updates.summary = parsed.summary;
-    if (Array.isArray(parsed?.fileComments)) updates.fileComments = parsed.fileComments;
+    updates.summary = typeof parsed?.summary === "string" ? parsed.summary : "";
+    updates.fileComments = Array.isArray(parsed?.fileComments) ? parsed.fileComments : [];
   }
   const draftedActions = parsed ? parseThreadActions(parsed.threadActions) : null;
   const threadActions =
@@ -913,15 +924,6 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   const newlyHeld = heldNow.slice(review.heldThreads.length);
   updates.heldThreads = heldNow;
   if (seen) updates.threadWatermarks = raiseWatermarks(seen);
-
-  // Fall back to the run's result summary if we couldn't parse JSON, unless
-  // the draft deliberately has no summary because it only acts on threads.
-  const threadsOnly = followUp || (!!threadActions?.length && updates.summary === "");
-  if (!updates.summary && !threadsOnly && run.resultSummary) {
-    if (!/^Agent (completed successfully|exited with code \d+)$/.test(run.resultSummary)) {
-      updates.summary = run.resultSummary;
-    }
-  }
 
   await db.update(prReviews).set(updates).where(eq(prReviews.id, review.id));
   if (followUp) {
