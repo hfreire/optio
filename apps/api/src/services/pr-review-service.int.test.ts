@@ -104,4 +104,33 @@ describe("parseReviewOutput", () => {
       fileComments,
     });
   });
+
+  const report = "Draft written to `.optio/review-draft.json`. Results are in /tmp/cross-review.x.";
+
+  it("keeps an empty summary instead of posting the agent's report", async () => {
+    const review = await insertReview("https://github.com/o/r/pull/12", "reviewing", new Date());
+    const [run] = await db
+      .insert(prReviewRuns)
+      .values({ prReviewId: review.id, resultSummary: report })
+      .returning();
+    const fileComments = [{ path: "src/a.ts", line: 3, body: "Nit." }];
+    await parseReviewOutput(
+      run.id,
+      JSON.stringify({ verdict: "comment", summary: "", fileComments }),
+    );
+    const [updated] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
+    expect(updated).toMatchObject({ state: "ready", summary: "", fileComments });
+  });
+
+  it("fails the review when the agent wrote no draft", async () => {
+    const review = await insertReview("https://github.com/o/r/pull/13", "reviewing", new Date());
+    const [run] = await db
+      .insert(prReviewRuns)
+      .values({ prReviewId: review.id, resultSummary: report })
+      .returning();
+    await parseReviewOutput(run.id, "");
+    const [updated] = await db.select().from(prReviews).where(eq(prReviews.id, review.id));
+    expect(updated.state).toBe("failed");
+    expect(updated.summary ?? "").not.toContain("review-draft");
+  });
 });

@@ -891,8 +891,14 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   const parsed =
     extractVerdictJson(draftFile) ?? extractVerdictJson(logs.map((l) => l.content).join("\n"));
 
-  const updates: Record<string, unknown> = { updatedAt: new Date() };
   const followUp = run.kind === "threads-only";
+  // The agent's final message is its report to the operator, never a review body.
+  if (!followUp && !parsed) {
+    await failReviewForRun(run, "no_draft", "The agent wrote no review draft");
+    return;
+  }
+
+  const updates: Record<string, unknown> = { updatedAt: new Date() };
   if (!followUp) {
     if (parsed?.verdict && ["approve", "request_changes", "comment"].includes(parsed.verdict)) {
       updates.verdict = parsed.verdict;
@@ -913,15 +919,6 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   const newlyHeld = heldNow.slice(review.heldThreads.length);
   updates.heldThreads = heldNow;
   if (seen) updates.threadWatermarks = raiseWatermarks(seen);
-
-  // Fall back to the run's result summary if we couldn't parse JSON, unless
-  // the draft deliberately has no summary because it only acts on threads.
-  const threadsOnly = followUp || (!!threadActions?.length && updates.summary === "");
-  if (!updates.summary && !threadsOnly && run.resultSummary) {
-    if (!/^Agent (completed successfully|exited with code \d+)$/.test(run.resultSummary)) {
-      updates.summary = run.resultSummary;
-    }
-  }
 
   await db.update(prReviews).set(updates).where(eq(prReviews.id, review.id));
   if (followUp) {
