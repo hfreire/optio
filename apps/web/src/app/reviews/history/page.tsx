@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, GitPullRequest } from "lucide-react";
+import { ExternalLink, GitPullRequest, RefreshCw } from "lucide-react";
 import { api, type PrReviewRunSummary } from "@/lib/api-client";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { CopyTitleButton } from "@/components/copy-title-button";
@@ -61,6 +61,8 @@ export default function ReviewHistoryPage() {
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const latestRequest = useRef(0);
 
   useEffect(() => {
     const next = query.trim();
@@ -72,32 +74,37 @@ export default function ReviewHistoryPage() {
     return () => clearTimeout(timer);
   }, [query, search]);
 
+  // Only the newest request may write, so a slow poll can't overwrite a newer filter's results.
+  const load = useCallback(async () => {
+    const request = ++latestRequest.current;
+    try {
+      const res = await api.listRecentReviewRuns({
+        limit,
+        repoUrl: repoUrl || undefined,
+        search: search || undefined,
+      });
+      if (request !== latestRequest.current) return;
+      setRuns(res.runs);
+      setRepos(res.repos.map((r) => ({ id: r.repoUrl, fullName: r.fullName })));
+      setError(null);
+    } catch (err) {
+      if (request === latestRequest.current)
+        setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [limit, repoUrl, search]);
+
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await api.listRecentReviewRuns({
-          limit,
-          repoUrl: repoUrl || undefined,
-          search: search || undefined,
-        });
-        if (!active) return;
-        setRuns(res.runs);
-        setRepos(res.repos.map((r) => ({ id: r.repoUrl, fullName: r.fullName })));
-        setError(null);
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      }
-    };
     void load();
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, POLL_MS);
-    return () => {
-      active = false;
-      clearInterval(poll);
-    };
-  }, [limit, repoUrl, search]);
+    return () => clearInterval(poll);
+  }, [load]);
+
+  const refreshNow = () => {
+    setRefreshing(true);
+    void load().finally(() => setRefreshing(false));
+  };
 
   const pickRepo = (next: string) => {
     if (next === repoUrl) return;
@@ -113,6 +120,18 @@ export default function ReviewHistoryPage() {
         icon={GitPullRequest}
         title="Pull requests"
         description="Reviews Optio is running now, and the ones it has finished."
+        actions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={refreshNow}
+            disabled={refreshing}
+            aria-label="Refresh"
+          >
+            <RefreshCw className={cn(refreshing && "animate-spin")} />
+            <span className="hidden sm:inline">Refresh</span>
+          </Button>
+        }
       />
       <PullRequestTabs active="history" />
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">

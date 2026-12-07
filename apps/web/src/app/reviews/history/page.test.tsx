@@ -173,6 +173,19 @@ describe("Pull request history", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reloads the list when Refresh is clicked", async () => {
+    listRecentReviewRuns.mockResolvedValueOnce({ repos: [], runs: [run({})] });
+    render(<ReviewHistoryPage />);
+    await screen.findByTestId("review-run");
+    listRecentReviewRuns.mockResolvedValueOnce({
+      repos: [],
+      runs: [run({ id: "run-2", prTitle: "feat: dark mode" })],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("feat: dark mode")).toBeTruthy();
+    expect(listRecentReviewRuns).toHaveBeenCalledTimes(2);
+  });
+
   it("says so when the list cannot be loaded", async () => {
     listRecentReviewRuns.mockRejectedValue(new Error("Server is down"));
     render(<ReviewHistoryPage />);
