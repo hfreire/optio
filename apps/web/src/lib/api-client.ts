@@ -220,6 +220,25 @@ export interface VisibleSecret extends SecretRef {
   ownerName: string | null;
 }
 
+export interface PrReviewRunSummary {
+  id: string;
+  prReviewId: string;
+  prNumber: number;
+  prTitle: string | null;
+  prUrl: string;
+  repoOwner: string;
+  repoName: string;
+  kind: string;
+  state: string;
+  verdict: string | null;
+  costUsd: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  lastActivityAt: string | null;
+}
+
 export const api = {
   getFeatures: () => request<DeploymentFeatures>("/api/features"),
   getDeploymentSettings: () => request<DeploymentSettings>("/api/deployment-settings"),
@@ -1615,6 +1634,26 @@ export const api = {
     }),
 
   getPrReview: (id: string) => request<{ review: any }>(`/api/pr-reviews/${id}`),
+
+  listRecentReviewRuns: ({
+    limit,
+    repoUrl,
+    search,
+  }: {
+    limit: number;
+    repoUrl?: string;
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams({
+      limit: String(limit),
+      ...(repoUrl && { repoUrl }),
+      ...(search && { search }),
+    });
+    return request<{
+      runs: PrReviewRunSummary[];
+      repos: Array<{ repoUrl: string; fullName: string }>;
+    }>(`/api/pr-review-runs?${qs}`);
+  },
 
   listPrReviewRuns: (id: string) => request<{ runs: any[] }>(`/api/pr-reviews/${id}/runs`),
 

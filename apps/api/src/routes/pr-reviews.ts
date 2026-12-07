@@ -155,6 +155,46 @@ const PrReviewRunsResponseSchema = z
   .object({ runs: z.array(PrReviewRunSchema) })
   .describe("Runs under a PR review");
 
+const recentRunsQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(500).default(50),
+    repoUrl: z.string().optional().describe("Only runs for this repo"),
+    search: z
+      .string()
+      .max(300)
+      .optional()
+      .describe("Only runs whose PR title, number, repo or author contains this"),
+  })
+  .describe("Query parameters for listing recent review runs");
+
+const RecentReviewRunsResponseSchema = z
+  .object({
+    repos: z
+      .array(z.object({ repoUrl: z.string(), fullName: z.string() }))
+      .describe("Every repo with review runs, whichever one `repoUrl` asks for"),
+    runs: z.array(
+      z.object({
+        id: z.string(),
+        prReviewId: z.string(),
+        prNumber: z.number().int(),
+        prTitle: z.string().nullable().describe("The PR's title when the run started"),
+        prUrl: z.string(),
+        repoOwner: z.string(),
+        repoName: z.string(),
+        kind: z.string(),
+        state: z.string(),
+        verdict: z.string().nullable().describe("The verdict this run drafted"),
+        costUsd: z.string().nullable(),
+        errorMessage: z.string().nullable(),
+        createdAt: z.union([z.date(), z.string()]),
+        startedAt: z.union([z.date(), z.string()]).nullable(),
+        completedAt: z.union([z.date(), z.string()]).nullable(),
+        lastActivityAt: z.union([z.date(), z.string()]).nullable(),
+      }),
+    ),
+  })
+  .describe("Review runs across all PRs, unfinished first, then newest");
+
 const GenericResultSchema = z
   .record(z.unknown())
   .describe("Operation result — shape depends on the endpoint");
@@ -264,6 +304,28 @@ export async function prReviewRoutes(rawApp: FastifyInstance) {
         logger.warn({ err, prUrl: req.body.prUrl }, "Failed to launch PR review");
         reply.status(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
+    },
+  );
+
+  // ── List recent runs across reviews ──────────────────────────────────
+  app.get(
+    "/api/pr-review-runs",
+    {
+      schema: {
+        operationId: "listRecentReviewRuns",
+        summary: "List recent review runs across all PRs",
+        tags: ["Reviews & PRs"],
+        querystring: recentRunsQuerySchema,
+        response: { 200: RecentReviewRunsResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      const workspaceId = req.user?.workspaceId;
+      const [runs, repos] = await Promise.all([
+        prReviewService.listRecentReviewRuns({ workspaceId, ...req.query }),
+        prReviewService.listReviewedRepos(workspaceId),
+      ]);
+      reply.send({ runs, repos });
     },
   );
 
