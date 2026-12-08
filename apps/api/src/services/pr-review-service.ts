@@ -939,7 +939,10 @@ export async function getPrStatus(prUrl: string, opts: { workspaceId?: string | 
   await assertPrRepoInWorkspace(repoUrl, opts.workspaceId);
   const { platform, ri } = await getGitPlatformForRepo(repoUrl, { server: true });
 
-  const prData = await platform.getPullRequest(ri, parsed.prNumber);
+  const [prData, reviews] = await Promise.all([
+    platform.getPullRequest(ri, parsed.prNumber),
+    platform.getReviews(ri, parsed.prNumber).catch(() => []),
+  ]);
 
   const checkRuns = await platform.getCIChecks(ri, prData.headSha).catch(() => []);
   let checksStatus = "none";
@@ -951,7 +954,6 @@ export async function getPrStatus(prUrl: string, opts: { workspaceId?: string | 
     checksStatus = !allComplete ? "pending" : allSuccess ? "passing" : "failing";
   }
 
-  const reviews = await platform.getReviews(ri, parsed.prNumber).catch(() => []);
   let reviewStatus = "none";
   if (reviews.length > 0) {
     const substantive = reviews.filter((r) => r.state !== "COMMENTED" && r.state !== "DISMISSED");
