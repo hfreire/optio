@@ -422,13 +422,14 @@ describe("GET /api/issues cache", () => {
     expect(mockPlatform.listIssues).toHaveBeenCalledTimes(2);
   });
 
-  it("waits for the platform once the cached list is too old", async () => {
+  it("serves a list hours old at once too, while re-reading it", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     mockPlatform.listIssues.mockResolvedValueOnce([issue(1)]);
     await listNumbers();
-    vi.setSystemTime(Date.now() + 11 * 60_000);
+    vi.setSystemTime(Date.now() + 3 * 60 * 60_000);
     mockPlatform.listIssues.mockResolvedValueOnce([issue(2)]);
-    expect(await listNumbers()).toEqual([2]);
+    expect(await listNumbers()).toEqual([1]);
+    await vi.waitFor(async () => expect(await listNumbers()).toEqual([2]));
   });
 
   it("re-reads a repo once it's invalidated", async () => {

@@ -3,13 +3,12 @@ import { logger } from "../logger.js";
 
 /**
  * The Inbox's per-repository issue lists, per API instance like every cache
- * here. Fresh for `FRESH_MS`; up to `STALE_MS` old a read is answered from
- * the cache while the platform is re-read in the background. Apart from the
+ * here. Fresh for `FRESH_MS`; after that, however old, a read is answered
+ * from the cache while the platform is re-read in the background. Apart from the
  * route so the webhook receivers can drop an entry without loading it.
  */
 
 const FRESH_MS = 30_000;
-const STALE_MS = 10 * 60_000;
 
 interface Entry {
   at: number;
@@ -28,7 +27,7 @@ export function cachedIssueList(key: string, load: () => Promise<Issue[]>): Prom
   const age = hit ? Date.now() - hit.at : Infinity;
   if (hit && age < FRESH_MS) return Promise.resolve(hit.issues);
   const read = inFlight.get(key) ?? reread(key, load);
-  if (hit && age < STALE_MS) {
+  if (hit) {
     read.catch((err) => logger.warn({ err, key }, "issues: background refresh failed"));
     return Promise.resolve(hit.issues);
   }
