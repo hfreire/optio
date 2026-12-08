@@ -232,7 +232,7 @@ describe("pr-inbox-service", () => {
     expect(prFactsCache.size).toBe(1);
   });
 
-  it("waits for the platform when the cached facts are too old or a refresh is asked for", async () => {
+  it("serves facts hours old at once, but waits for the platform when a refresh is asked for", async () => {
     const ws = await insertWorkspace();
     await insertRepo({
       workspaceId: ws.id,
@@ -242,10 +242,14 @@ describe("pr-inbox-service", () => {
     fetchFacts.mockResolvedValueOnce([facts("https://github.com/acme/app/pull/1")]);
     await inbox.getPrInbox({ workspaceId: ws.id, userId: null });
 
-    age(11 * 60_000);
+    age(3 * 60 * 60_000);
     fetchFacts.mockResolvedValueOnce([facts("https://github.com/acme/app/pull/2")]);
     const old = await inbox.getPrInbox({ workspaceId: ws.id, userId: null });
-    expect(old.items.map((i) => i.facts.number)).toEqual([2]);
+    expect(old.items.map((i) => i.facts.number)).toEqual([1]);
+    await vi.waitFor(async () => {
+      const res = await inbox.getPrInbox({ workspaceId: ws.id, userId: null });
+      expect(res.items.map((i) => i.facts.number)).toEqual([2]);
+    });
 
     age(61_000);
     fetchFacts.mockResolvedValueOnce([facts("https://github.com/acme/app/pull/3")]);

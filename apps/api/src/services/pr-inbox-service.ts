@@ -46,13 +46,12 @@ import { planNewWork, workChangeError, type WorkActor } from "./work-ownership.j
  * Facts are cached per repository for `FRESH_MS` (per API instance, like
  * every cache here); a webhook for the repo drops its entry
  * (`invalidatePrInboxRepo`), and a manual refresh re-reads anything older
- * than `REFRESH_FLOOR_MS`. Up to `STALE_MS` old, a read is answered from the
- * cache while the platform is re-read in the background.
+ * than `REFRESH_FLOOR_MS`. Otherwise an older entry, however old, answers at
+ * once while the platform is re-read in the background.
  */
 
 const FRESH_MS = 60_000;
 const REFRESH_FLOOR_MS = 10_000;
-const STALE_MS = 10 * 60_000;
 const REPO_CONCURRENCY = 4;
 const MAX_PRS_PER_REPO = 100;
 
@@ -109,7 +108,7 @@ async function repoFacts(
   const age = hit ? Date.now() - hit.at : Infinity;
   if (hit && age < (refresh ? REFRESH_FLOOR_MS : FRESH_MS)) return hit.facts;
   const read = inFlight.get(key) ?? rereadRepoFacts(key, repo, workspaceId);
-  if (hit && !refresh && age < STALE_MS) {
+  if (hit && !refresh) {
     read.catch((err) =>
       logger.warn({ err, repoUrl: repo.repoUrl }, "pr-inbox: background refresh failed"),
     );
