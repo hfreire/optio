@@ -14,7 +14,7 @@ let prSeq = 1000;
 
 async function review(
   workspaceId: string,
-  state: string,
+  state: (typeof prReviews.$inferInsert)["state"],
   ago: number,
   extra: Partial<typeof prReviews.$inferInsert> = {},
 ) {
@@ -29,7 +29,7 @@ async function review(
       repoName: "r",
       repoUrl: "https://github.com/o/r",
       headSha: "abc",
-      state: state as never,
+      state,
       updatedAt: new Date(Date.now() - ago),
       ...extra,
     })
@@ -41,6 +41,7 @@ describe("getPrReviewDigest", () => {
   it("sorts a workspace's reviews into needs-you, in flight and recently posted", async () => {
     const ws = await insertWorkspace();
     const other = await insertWorkspace();
+    const oldDraft = await review(ws.id, "ready", 30 * 24 * HOUR);
     const draft = await review(ws.id, "ready", 30 * HOUR, {
       verdict: "request_changes",
       fileComments: [
@@ -60,23 +61,32 @@ describe("getPrReviewDigest", () => {
     await review(ws.id, "submitted", 3 * 24 * HOUR, {
       submittedAt: new Date(Date.now() - 3 * 24 * HOUR),
     });
+    const redrafted = await review(ws.id, "ready", 30 * 60_000, {
+      submittedAt: new Date(Date.now() - 5 * HOUR),
+    });
     await review(ws.id, "cancelled", 1 * HOUR);
     await review(other.id, "ready", 1 * HOUR);
 
     const digest = await getPrReviewDigest(ws.id);
 
-    expect(digest.needsYou.map((r) => r.id)).toEqual([draft.id, stale.id, failed.id]);
-    expect(digest.needsYou[0]).toMatchObject({
+    expect(digest.needsYou.map((r) => r.id)).toEqual([
+      oldDraft.id,
+      draft.id,
+      stale.id,
+      failed.id,
+      redrafted.id,
+    ]);
+    expect(digest.needsYou[1]).toMatchObject({
       repo: "o/r",
       prNumber: draft.prNumber,
       verdict: "request_changes",
       commentCount: 2,
     });
-    expect(digest.needsYou[2].errorMessage).toBe("pod gone");
+    expect(digest.needsYou[3].errorMessage).toBe("pod gone");
     expect(digest.inFlight.map((r) => r.id)).toEqual([queued.id, reviewing.id]);
     expect(digest.recent.map((r) => r.id)).toEqual([posted.id]);
     expect(digest.recent[0].autoSubmitted).toBe(true);
-    expect(digest.week).toMatchObject({ posted: 2, autoPosted: 1 });
+    expect(digest.week).toMatchObject({ posted: 3, autoPosted: 1 });
   });
 
   it("lists a PR once, as the review a launch would build on", async () => {

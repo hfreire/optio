@@ -47,6 +47,13 @@ describe("PrReviewsPanel", () => {
               autoSubmitted: true,
               submittedAt: new Date().toISOString(),
             }),
+            review({
+              id: "d",
+              prNumber: 4,
+              prUrl: "github.com/o/r/pull/4",
+              state: PrReviewState.SUBMITTED,
+              submittedAt: new Date().toISOString(),
+            }),
           ],
           week: { posted: 12, autoPosted: 3, medianRunMinutes: 9 },
         })}
@@ -61,6 +68,7 @@ describe("PrReviewsPanel", () => {
       "href",
       "https://github.com/o/r/pull/7",
     );
+    expect(screen.getByRole("link", { name: /o\/r#4/ })).toHaveAttribute("href", "/reviews/d");
     expect(
       screen.getByText("12 posted this week · 3 auto-posted · median 9 min a review"),
     ).toBeInTheDocument();

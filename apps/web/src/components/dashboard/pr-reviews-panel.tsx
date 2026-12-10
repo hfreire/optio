@@ -29,7 +29,7 @@ function Row({
   label: string;
   at: string;
 }) {
-  const external = href.startsWith("http");
+  const external = href.startsWith("https://");
   return (
     <Link
       href={href}
@@ -91,7 +91,7 @@ export function PrReviewsPanel({ digest }: { digest: PrReviewDigest | null }) {
           <Row
             key={r.id}
             review={r}
-            href={r.prUrl}
+            href={r.prUrl.startsWith("https://") ? r.prUrl : `/reviews/${r.id}`}
             dot="bg-success"
             label={[r.autoSubmitted ? "auto-posted" : "posted", r.verdict?.replace(/_/g, " ")]
               .filter(Boolean)
