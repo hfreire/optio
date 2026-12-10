@@ -1467,10 +1467,12 @@ export const api = {
     name: string;
     /** `me` makes it the caller's private one; the organization's (default) is shared. */
     owner?: "workspace" | "me";
-    command: string;
+    command?: string;
     args?: string[];
     env?: Record<string, string>;
     installCommand?: string;
+    url?: string;
+    headers?: Record<string, string>;
     repoUrl?: string;
     enabled?: boolean;
   }) =>
@@ -1494,10 +1496,12 @@ export const api = {
     repoId: string,
     data: {
       name: string;
-      command: string;
+      command?: string;
       args?: string[];
       env?: Record<string, string>;
       installCommand?: string;
+      url?: string;
+      headers?: Record<string, string>;
       enabled?: boolean;
     },
   ) =>

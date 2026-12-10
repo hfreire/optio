@@ -11,7 +11,7 @@
  */
 import type { ConnectionPart, WorkEnvironmentEntry } from "@optio/shared";
 import { getConnectionsForTask, listConnections } from "./connection-service.js";
-import { getMcpServersForTask, listMcpServers } from "./mcp-server-service.js";
+import { getMcpServersForTask, listMcpServers, mcpServerDetail } from "./mcp-server-service.js";
 import {
   isDeploymentSecret,
   listVisibleSecrets,
@@ -86,7 +86,7 @@ export async function connectionCatalog(
     kind: "mcpServer" as const,
     id: s.id,
     name: s.name,
-    detail: [s.command, ...s.args].join(" "),
+    detail: mcpServerDetail(s),
     icon: null,
     parts: MCP_PARTS,
     providerSlug: null,

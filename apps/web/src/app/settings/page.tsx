@@ -86,6 +86,12 @@ import {
 import { useInstalledSkills } from "@/hooks/use-installed-skills";
 import { SkillSyncError } from "@/components/settings/skill-sync-error";
 import { inputClass } from "@/components/ui/input";
+import {
+  isHttpUrl,
+  mcpServerDetail,
+  parseKeyValueLines,
+  type McpTransport,
+} from "@/lib/mcp-server";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -455,10 +461,13 @@ function GlobalMcpServers() {
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState("");
+  const [transport, setTransport] = useState<McpTransport>("stdio");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [env, setEnv] = useState("");
   const [installCmd, setInstallCmd] = useState("");
+  const [url, setUrl] = useState("");
+  const [headers, setHeaders] = useState("");
   const [scope, setScope] = useState<PickedScope>("organization");
 
   useEffect(() => {
@@ -476,10 +485,13 @@ function GlobalMcpServers() {
   const reset = () => {
     setShowAdd(false);
     setName("");
+    setTransport("stdio");
     setCommand("");
     setArgs("");
     setEnv("");
     setInstallCmd("");
+    setUrl("");
+    setHeaders("");
   };
 
   // Opens on what the viewer may make: an organization server needs an admin.
@@ -526,11 +538,7 @@ function GlobalMcpServers() {
                     {!server.enabled && <Tag tone="warning">disabled</Tag>}
                   </>
                 }
-                detail={
-                  <span className="font-mono">
-                    {server.command} {(server.args ?? []).join(" ")}
-                  </span>
-                }
+                detail={<span className="font-mono">{mcpServerDetail(server)}</span>}
                 actions={
                   <>
                     {canEdit && (
@@ -600,41 +608,76 @@ function GlobalMcpServers() {
                 className={INPUT}
               />
             </Field>
-            <Field label="Command">
-              <input
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder="npx"
-                className={INPUT}
+            <Field label="Type">
+              <Segmented
+                aria-label="Type"
+                value={transport}
+                onChange={setTransport}
+                options={[
+                  { value: "stdio", label: "Command" },
+                  { value: "http", label: "HTTP" },
+                ]}
               />
             </Field>
           </div>
-          <Field label="Args (one per line)">
-            <textarea
-              value={args}
-              onChange={(e) => setArgs(e.target.value)}
-              rows={2}
-              placeholder={"-y\n@modelcontextprotocol/server-postgres"}
-              className={MONO_AREA}
-            />
-          </Field>
-          <Field label="Env vars (KEY=VALUE, one per line)">
-            <textarea
-              value={env}
-              onChange={(e) => setEnv(e.target.value)}
-              rows={2}
-              placeholder={"POSTGRES_URL=${{POSTGRES_URL}}"}
-              className={MONO_AREA}
-            />
-          </Field>
-          <Field label="Install command (optional)">
-            <input
-              value={installCmd}
-              onChange={(e) => setInstallCmd(e.target.value)}
-              placeholder="npm install -g @modelcontextprotocol/server-postgres"
-              className={INPUT}
-            />
-          </Field>
+          {transport === "stdio" ? (
+            <>
+              <Field label="Command">
+                <input
+                  value={command}
+                  onChange={(e) => setCommand(e.target.value)}
+                  placeholder="npx"
+                  className={INPUT}
+                />
+              </Field>
+              <Field label="Args (one per line)">
+                <textarea
+                  value={args}
+                  onChange={(e) => setArgs(e.target.value)}
+                  rows={2}
+                  placeholder={"-y\n@modelcontextprotocol/server-postgres"}
+                  className={MONO_AREA}
+                />
+              </Field>
+              <Field label="Env vars (KEY=VALUE, one per line)">
+                <textarea
+                  value={env}
+                  onChange={(e) => setEnv(e.target.value)}
+                  rows={2}
+                  placeholder={"POSTGRES_URL=${{POSTGRES_URL}}"}
+                  className={MONO_AREA}
+                />
+              </Field>
+              <Field label="Install command (optional)">
+                <input
+                  value={installCmd}
+                  onChange={(e) => setInstallCmd(e.target.value)}
+                  placeholder="npm install -g @modelcontextprotocol/server-postgres"
+                  className={INPUT}
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="URL">
+                <input
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://mcp.example.com/mcp"
+                  className={INPUT}
+                />
+              </Field>
+              <Field label="Headers (NAME=VALUE, one per line)">
+                <textarea
+                  value={headers}
+                  onChange={(e) => setHeaders(e.target.value)}
+                  rows={2}
+                  placeholder={"Authorization=Bearer ${{MCP_TOKEN}}"}
+                  className={MONO_AREA}
+                />
+              </Field>
+            </>
+          )}
           <OwnerPicker what="MCP server" value={scope} onChange={setScope} canOrg={isAdmin} />
           <div className="flex justify-end items-center gap-3">
             <button onClick={reset} className={BTN_TEXT}>
@@ -642,6 +685,23 @@ function GlobalMcpServers() {
             </button>
             <button
               onClick={async () => {
+                if (transport === "http") {
+                  if (!name || !isHttpUrl(url.trim())) {
+                    toast.error("Name and an http(s) URL are required");
+                    return;
+                  }
+                  const parsedHeaders = parseKeyValueLines(headers);
+                  const res = await api.createMcpServer({
+                    name,
+                    owner: ownerOf(scope),
+                    url: url.trim(),
+                    headers: Object.keys(parsedHeaders).length > 0 ? parsedHeaders : undefined,
+                  });
+                  setServers((prev) => [...prev, res.server]);
+                  reset();
+                  toast.success("MCP server added");
+                  return;
+                }
                 if (!name || !command) {
                   toast.error("Name and command are required");
                   return;
