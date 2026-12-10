@@ -220,7 +220,7 @@ describe("GET /api/cluster/overview events", () => {
     app = await buildTestApp();
   });
 
-  it("dates an event by its latest occurrence when it carries no lastTimestamp", async () => {
+  it("dates an event by its latest occurrence and lists the newest first", async () => {
     mockListNode.mockResolvedValue({ items: [] });
     mockListNamespacedPod.mockResolvedValue({ items: [] });
     mockListNamespacedService.mockResolvedValue({ items: [] });
@@ -230,25 +230,36 @@ describe("GET /api/cluster/overview events", () => {
       items: [
         {
           type: "Warning",
-          reason: "BackOff",
-          metadata: { creationTimestamp: "2026-12-10T10:00:00Z" },
-          eventTime: "2026-12-10T10:00:00Z",
-          series: { count: 40, lastObservedTime: "2026-12-10T11:58:00Z" },
+          reason: "FailedMount",
+          metadata: { creationTimestamp: new Date("2026-12-10T09:00:00Z") },
+          eventTime: new Date("2026-12-10T11:30:00Z"),
+        },
+        {
+          type: "Normal",
+          reason: "Pulled",
+          lastTimestamp: new Date("2026-12-09T20:00:00Z"),
+          metadata: { creationTimestamp: new Date("2026-12-09T20:00:00Z") },
         },
         {
           type: "Warning",
-          reason: "FailedMount",
-          metadata: { creationTimestamp: "2026-12-10T09:00:00Z" },
-          eventTime: "2026-12-10T11:30:00Z",
+          reason: "BackOff",
+          metadata: { creationTimestamp: new Date("2026-12-10T08:00:00Z") },
+          eventTime: new Date("2026-12-10T08:00:00Z"),
+          series: { count: 40, lastObservedTime: new Date("2026-12-10T11:58:00Z") },
         },
       ],
     });
 
     const res = await app.inject({ method: "GET", url: "/api/cluster/overview" });
 
-    expect(res.json().events.map((e: { lastTimestamp: string }) => e.lastTimestamp)).toEqual([
-      "2026-12-10T11:58:00Z",
-      "2026-12-10T11:30:00Z",
+    expect(
+      res
+        .json()
+        .events.map((e: { reason: string; lastTimestamp: string }) => [e.reason, e.lastTimestamp]),
+    ).toEqual([
+      ["BackOff", "2026-12-10T11:58:00.000Z"],
+      ["FailedMount", "2026-12-10T11:30:00.000Z"],
+      ["Pulled", "2026-12-09T20:00:00.000Z"],
     ]);
   });
 });

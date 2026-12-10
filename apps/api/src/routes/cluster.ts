@@ -43,20 +43,20 @@ const ClusterPodsResponseSchema = z.object({ pods: z.array(z.unknown()) });
 const ClusterPodResponseSchema = z.object({ pod: z.unknown() });
 const HealthEventsResponseSchema = z.object({ events: z.array(z.unknown()) });
 const OkResponseSchema = z.object({ ok: z.boolean() });
-
-// Events written through events.k8s.io/v1 leave lastTimestamp unset and
-// count repeats in `series`; creationTimestamp is only the first occurrence.
-function latestOccurrence(e: CoreV1Event) {
-  return (
-    e.lastTimestamp ?? e.series?.lastObservedTime ?? e.eventTime ?? e.metadata?.creationTimestamp
-  );
-}
 const VersionInfoResponseSchema = z.unknown();
 const UpdateResponseSchema = z.object({
   ok: z.boolean(),
   targetVersion: z.string(),
   message: z.string(),
 });
+
+// Events written through events.k8s.io/v1 leave lastTimestamp unset and
+// count repeats in `series`; creationTimestamp is only the first occurrence.
+function latestOccurrence(e: CoreV1Event): string | undefined {
+  const at =
+    e.lastTimestamp ?? e.series?.lastObservedTime ?? e.eventTime ?? e.metadata?.creationTimestamp;
+  return at == null ? undefined : new Date(at).toISOString();
+}
 
 function getK8sConfig() {
   const kc = new KubeConfig();
@@ -278,11 +278,7 @@ export async function clusterRoutes(rawApp: FastifyInstance) {
         }));
 
         const events = (eventList.items ?? [])
-          .sort((a, b) => {
-            return String(latestOccurrence(b) ?? "").localeCompare(
-              String(latestOccurrence(a) ?? ""),
-            );
-          })
+          .sort((a, b) => (latestOccurrence(b) ?? "").localeCompare(latestOccurrence(a) ?? ""))
           .slice(0, 20)
           .map((e) => ({
             type: e.type,
