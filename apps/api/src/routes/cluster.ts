@@ -55,7 +55,8 @@ const UpdateResponseSchema = z.object({
 function latestOccurrence(e: CoreV1Event): string | undefined {
   const at =
     e.lastTimestamp ?? e.series?.lastObservedTime ?? e.eventTime ?? e.metadata?.creationTimestamp;
-  return at == null ? undefined : new Date(at).toISOString();
+  const ms = at == null ? NaN : new Date(at).getTime();
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
 }
 
 function getK8sConfig() {

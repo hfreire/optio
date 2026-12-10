@@ -247,6 +247,7 @@ describe("GET /api/cluster/overview events", () => {
           eventTime: new Date("2026-12-10T08:00:00Z"),
           series: { count: 40, lastObservedTime: new Date("2026-12-10T11:58:00Z") },
         },
+        { type: "Normal", reason: "Garbled", lastTimestamp: new Date("not a date") },
       ],
     });
 
@@ -260,6 +261,7 @@ describe("GET /api/cluster/overview events", () => {
       ["BackOff", "2026-12-10T11:58:00.000Z"],
       ["FailedMount", "2026-12-10T11:30:00.000Z"],
       ["Pulled", "2026-12-09T20:00:00.000Z"],
+      ["Garbled", undefined],
     ]);
   });
 });
