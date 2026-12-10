@@ -8,6 +8,7 @@ import {
   storeSecret,
   deleteSecret,
   deleteSecretsIfUnchanged,
+  SecretNotFoundError,
 } from "./secret-service.js";
 import {
   isGitHubAppConfigured,
@@ -85,7 +86,11 @@ async function getTokenForUser(
     // Awaited here, so a refresh that rejects lands in the catch below.
     refreshed = await refreshUserToken(userId, workspaceId);
   } catch (err) {
-    logger.warn({ userId, err }, "No usable user token, falling back to PAT");
+    if (err instanceof SecretNotFoundError) {
+      logger.debug({ userId }, "No stored user token, falling back to PAT");
+    } else {
+      logger.warn({ userId, err }, "No usable user token, falling back to PAT");
+    }
   }
   return refreshed ?? getPatFallback(workspaceId, userId, repo);
 }
