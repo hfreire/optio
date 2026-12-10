@@ -33,6 +33,13 @@ export const STALE_PROVISIONING_MS = parseIntEnv("OPTIO_STALE_PROVISIONING_MS", 
  * the row and creating the workload: a missing workload says nothing then.
  */
 const WORKLOAD_CREATE_GRACE_MS = 30_000;
+/**
+ * How long a dispatch waits for the pod of a StatefulSet row its creator gave
+ * up on (`error`, pod named) to start before refusing the row: about one
+ * health sweep, which recovers it otherwise. The run holds its concurrency
+ * slot meanwhile.
+ */
+const ERROR_POD_START_WAIT_MS = parseIntEnv("OPTIO_ERROR_POD_START_WAIT_MS", 60_000);
 /** How many times a scale-up retries after losing an instance-index race. */
 const CREATE_RACE_RETRIES = 3;
 
@@ -238,6 +245,9 @@ export async function pickPod(
       if (pod.managedBy === "statefulset") {
         const restored = await restoreIfGone(pod);
         if (restored) return (await take(restored)) ?? pickAgain();
+        const started = await waitForErrorPodStart(pod, ERROR_POD_START_WAIT_MS);
+        if (started === "changed") return pickAgain();
+        if (started) return (await take(started)) ?? pickAgain();
         throw new Error("Pod needs recovery; its persistent workspace is retained");
       }
       await deletePod(pod.id);
@@ -298,6 +308,57 @@ export async function pickPod(
   }
   // The runs that waited for this pod to come up may have filled it already.
   return (await take(created)) ?? pickAgain();
+}
+
+/**
+ * A StatefulSet row its creator gave up on names its pod only when the
+ * StatefulSet already held its spec (createRepoPodViaStatefulSet), so that pod
+ * may still start (an image pull ends, a quota is raised). Waits for it and
+ * puts the row back in service, as the health sweep does. "changed" when the
+ * row left `error` meanwhile; null when the pod did not start in time, the row
+ * names no pod, or the cluster can't be asked.
+ */
+async function waitForErrorPodStart(
+  pod: AgentPod,
+  timeoutMs: number,
+): Promise<AgentPod | "changed" | null> {
+  const podName = pod.podName;
+  if (!podName) return null;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let running: boolean;
+    try {
+      running = await isRunning(pod);
+    } catch (err) {
+      logger.warn({ err, podId: pod.id }, "Pod status unavailable; the row stays failed");
+      return null;
+    }
+    if (running) {
+      const [row] = await db
+        .update(agentPods)
+        .set({
+          state: "ready",
+          podId: pod.podId ?? podName,
+          errorMessage: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(agentPods.id, pod.id),
+            eq(agentPods.state, "error"),
+            eq(agentPods.podName, podName),
+          ),
+        )
+        .returning();
+      if (row) logger.info({ podId: pod.id, podName }, "Failed pod started; back in service");
+      return row ?? "changed";
+    }
+    const now = await getPod(pod.id);
+    if (now?.state !== "error" || now.podName !== podName) return "changed";
+    // Written so a NaN deadline (an unparsable env value) means no wait, not forever.
+    if (!(Date.now() < deadline)) return null;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 /** Block until a provisioning pod is ready (or failed, or gone). */

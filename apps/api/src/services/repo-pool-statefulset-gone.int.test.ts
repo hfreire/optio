@@ -15,38 +15,41 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { agentPods } from "../db/schema.js";
 
-const cluster = vi.hoisted(() => ({
-  /** StatefulSet name → replicas. */
-  sets: new Map<string, number>(),
-  /** Names of the pods that are running. */
-  running: new Set<string>(),
-  /** Every ensureStatefulSet call that reached the cluster. */
-  ensured: [] as string[],
-  /** How many times the StatefulSet's existence was asked about. */
-  asked: 0,
-  /** The Kubernetes API answers 503 to the existence check. */
-  apiDown: false,
-  /** Runs before ensureStatefulSet reaches the cluster (a creator that hangs or dies). */
-  beforeEnsure: null as null | (() => Promise<void>),
-  /** Replaces the wait for the pod (a creator still waiting, or timing out). */
-  podWait: null as null | ((podName: string) => Promise<void>),
-  /**
-   * Use the real K8sWorkloadManager (its own ensureStatefulSet, scale,
-   * statefulSetGone and pod wait) over a stand-in for the Kubernetes API.
-   */
-  realManager: false,
-  /** StatefulSet creates the stand-in API answered 409. */
-  conflicts: 0,
-  /** StatefulSet creates the stand-in API accepted. */
-  creates: 0,
-  /**
-   * Runs when a StatefulSet create reaches the stand-in API, before it is
-   * answered (holds creators there: see `holdCreatesUntil`).
-   */
-  atCreate: null as null | (() => Promise<void>),
-  /** The stand-in API has no pod for any StatefulSet yet (the controller is slow). */
-  podsHeld: false,
-}));
+const cluster = vi.hoisted(() => {
+  process.env.OPTIO_ERROR_POD_START_WAIT_MS = "1500";
+  return {
+    /** StatefulSet name → replicas. */
+    sets: new Map<string, number>(),
+    /** Names of the pods that are running. */
+    running: new Set<string>(),
+    /** Every ensureStatefulSet call that reached the cluster. */
+    ensured: [] as string[],
+    /** How many times the StatefulSet's existence was asked about. */
+    asked: 0,
+    /** The Kubernetes API answers 503 to the existence check. */
+    apiDown: false,
+    /** Runs before ensureStatefulSet reaches the cluster (a creator that hangs or dies). */
+    beforeEnsure: null as null | (() => Promise<void>),
+    /** Replaces the wait for the pod (a creator still waiting, or timing out). */
+    podWait: null as null | ((podName: string) => Promise<void>),
+    /**
+     * Use the real K8sWorkloadManager (its own ensureStatefulSet, scale,
+     * statefulSetGone and pod wait) over a stand-in for the Kubernetes API.
+     */
+    realManager: false,
+    /** StatefulSet creates the stand-in API answered 409. */
+    conflicts: 0,
+    /** StatefulSet creates the stand-in API accepted. */
+    creates: 0,
+    /**
+     * Runs when a StatefulSet create reaches the stand-in API, before it is
+     * answered (holds creators there: see `holdCreatesUntil`).
+     */
+    atCreate: null as null | (() => Promise<void>),
+    /** The stand-in API has no pod for any StatefulSet yet (the controller is slow). */
+    podsHeld: false,
+  };
+});
 
 vi.mock("./k8s-workload-service.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./k8s-workload-service.js")>();

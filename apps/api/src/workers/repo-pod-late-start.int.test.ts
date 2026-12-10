@@ -2,11 +2,11 @@
  * Issue #856: a StatefulSet repo pod that starts after its creator stopped
  * waiting for it. The creator marks the row `error`; the StatefulSet stays,
  * and its controller starts the pod once whatever held it back (a quota, an
- * image pull, a full node) clears. The health sweep must then put the row
- * back in service: nothing else can, since a dispatch refuses an `error`
- * StatefulSet row ("Pod needs recovery") and never reaches the create path
- * again. The sweep only looks at rows that name their pod, so the creator
- * whose wait failed has to leave the name behind.
+ * image pull, a full node) clears. The row must then go back in service:
+ * the health sweep does it, and so does a dispatch, which waits a while for
+ * the pod to start before refusing the row ("Pod needs recovery"); it never
+ * reaches the create path again. Both only look at rows that name their pod,
+ * so the creator whose wait failed has to leave the name behind.
  *
  * Only that creator: one that failed before the StatefulSet held its spec
  * (the egress policy could not be applied, the StatefulSet could not be
@@ -23,18 +23,21 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { podHealthEvents } from "../db/schema.js";
 
-const cluster = vi.hoisted(() => ({
-  /** Pod name → what the runtime reports for it. Absent: the pod does not exist (404). */
-  pods: new Map<string, "pending" | "running">(),
-  /** The Kubernetes API answers 503 to pod status reads. */
-  apiDown: false,
-  /** Every ensureStatefulSet call that reached the cluster. */
-  ensured: [] as string[],
-  /** ensureStatefulSet fails: the Kubernetes API refuses the write. */
-  ensureFails: false,
-  /** Replaces the creator's wait for the pod. */
-  podWait: null as null | ((podName: string) => Promise<void>),
-}));
+const cluster = vi.hoisted(() => {
+  process.env.OPTIO_ERROR_POD_START_WAIT_MS = "1500";
+  return {
+    /** Pod name → what the runtime reports for it. Absent: the pod does not exist (404). */
+    pods: new Map<string, "pending" | "running">(),
+    /** The Kubernetes API answers 503 to pod status reads. */
+    apiDown: false,
+    /** Every ensureStatefulSet call that reached the cluster. */
+    ensured: [] as string[],
+    /** ensureStatefulSet fails: the Kubernetes API refuses the write. */
+    ensureFails: false,
+    /** Replaces the creator's wait for the pod. */
+    podWait: null as null | ((podName: string) => Promise<void>),
+  };
+});
 
 vi.mock("../services/k8s-workload-service.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../services/k8s-workload-service.js")>();
@@ -155,9 +158,6 @@ describe("a StatefulSet repo pod that starts after its creator gave up (issue #8
 
     // The quota is raised; the StatefulSet's controller starts the pod.
     cluster.pods.set(podName, "running");
-    // Still refused: a dispatch never looks at the pod of an `error` row.
-    await expect(pick(repoUrl)).rejects.toThrow(NEEDS_RECOVERY);
-
     await sweepPods();
 
     expect(await onlyRow(repoUrl)).toMatchObject({
@@ -202,6 +202,62 @@ describe("a StatefulSet repo pod that starts after its creator gave up (issue #8
     await sweepPods();
     expect(await onlyRow(repoUrl)).toMatchObject({ id: row.id, state: "ready", podName });
     expect(await pick(repoUrl)).toMatchObject({ id: row.id, podName });
+  });
+
+  it("is put back in service by a dispatch once its pod runs", async () => {
+    const repoUrl = nextRepo();
+    const { row, podName } = await creatorTimesOut(repoUrl);
+    cluster.pods.set(podName, "running");
+    const ensuredBefore = cluster.ensured.length;
+
+    expect(await pick(repoUrl)).toMatchObject({ id: row.id, state: "ready", podName });
+    expect(await onlyRow(repoUrl)).toMatchObject({
+      id: row.id,
+      state: "ready",
+      podName,
+      errorMessage: null,
+    });
+    expect(cluster.ensured).toHaveLength(ensuredBefore);
+  });
+
+  it("a dispatch waits for a pod that is still starting", async () => {
+    const repoUrl = nextRepo();
+    const { row, podName } = await creatorTimesOut(repoUrl);
+    cluster.pods.set(podName, "pending");
+
+    const picking = pick(repoUrl);
+    await sleep(300);
+    cluster.pods.set(podName, "running");
+
+    expect(await picking).toMatchObject({ id: row.id, state: "ready", podName });
+  });
+
+  it("a dispatch whose row the sweep recovers meanwhile picks again and takes it", async () => {
+    const repoUrl = nextRepo();
+    const { row, podName } = await creatorTimesOut(repoUrl);
+    cluster.pods.set(podName, "pending");
+
+    const picking = pick(repoUrl);
+    await sleep(300);
+    cluster.pods.set(podName, "running");
+    await sweepPods();
+
+    expect(await picking).toMatchObject({ id: row.id, state: "ready", podName });
+    const events = await db
+      .select()
+      .from(podHealthEvents)
+      .where(eq(podHealthEvents.repoPodId, row.id));
+    expect(events.map((e) => e.eventType)).toEqual(["healthy"]);
+  });
+
+  it("a dispatch refuses the row when the cluster can't be asked", async () => {
+    const repoUrl = nextRepo();
+    const { row, podName } = await creatorTimesOut(repoUrl);
+    cluster.pods.set(podName, "running");
+    cluster.apiDown = true;
+
+    await expect(pick(repoUrl)).rejects.toThrow(NEEDS_RECOVERY);
+    expect(await onlyRow(repoUrl)).toMatchObject({ id: row.id, state: "error" });
   });
 
   it("stays `error` when the cluster can't be asked", async () => {
