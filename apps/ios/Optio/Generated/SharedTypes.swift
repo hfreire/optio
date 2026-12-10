@@ -10735,6 +10735,9 @@ public struct GitHubTriggerConfig: Codable, Hashable, Sendable {
     /// fire the actor kinds (an agent commenting or pushing as this account
     /// doesn't wake itself; assigning yourself still fires `assigned`).
     public let login: String?
+    /// GitHub teams (`org/slug`): `review_requested` also fires when one of
+    /// these is asked to review, whatever `login` is.
+    public let teams: [String]?
     /// Restrict to these `owner/name` repos (empty = any). A scheduled Task
     /// with no filter listens to its own repo only.
     public let repos: [String]?
@@ -10772,6 +10775,7 @@ public struct GitHubTriggerConfig: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case events = "events"
         case login = "login"
+        case teams = "teams"
         case repos = "repos"
         case branches = "branches"
         case workflows = "workflows"
@@ -10787,6 +10791,7 @@ public struct GitHubTriggerConfig: Codable, Hashable, Sendable {
     public init(
         events: [GitHubEventKind]? = nil,
         login: String? = nil,
+        teams: [String]? = nil,
         repos: [String]? = nil,
         branches: [String]? = nil,
         workflows: [String]? = nil,
@@ -10800,6 +10805,7 @@ public struct GitHubTriggerConfig: Codable, Hashable, Sendable {
     ) {
         self.events = events
         self.login = login
+        self.teams = teams
         self.repos = repos
         self.branches = branches
         self.workflows = workflows
@@ -10839,7 +10845,7 @@ public struct GitHubEvent: Codable, Hashable, Sendable {
     }
 
     public let kinds: [GitHubEventKind]
-    /// Logins the event concerns: requested reviewer, assignee,
+    /// Logins the event concerns (requested reviewer, assignee,
     public let targets: [String]
     public let repo: String
     public let repoUrl: String

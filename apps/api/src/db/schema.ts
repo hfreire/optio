@@ -55,6 +55,9 @@ export const users = pgTable("users", {
   // Handles linked by hand for the pull-request panel (who "you" are on each
   // platform), over `username` — for people who sign in with Google / OIDC.
   gitHandles: jsonb("git_handles").$type<{ github?: string; gitlab?: string }>(),
+  // GitHub teams (`org/slug`, lowercase) whose review requests count as
+  // asking this user in the pull-request panel. Null = none (the default).
+  reviewTeams: jsonb("review_teams").$type<string[]>(),
   // May change how everyone signs in (Settings → Sign-in); instance-wide,
   // apart from workspace roles. See services/sign-in-config-service.ts.
   deploymentAdmin: boolean("deployment_admin").notNull().default(false),

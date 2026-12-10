@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   Bot,
@@ -10,6 +11,7 @@ import {
   Loader2,
   RefreshCw,
   UserRound,
+  UsersRound,
   X,
 } from "lucide-react";
 import type { PrInboxItem, PrInboxResponse } from "@optio/shared";
@@ -25,6 +27,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { RepoFilter, RowSkeleton } from "@/components/pr-browser";
 import { HandlesForm } from "./handles-form";
+import { ReviewTeamsForm } from "./review-teams-form";
 import {
   OctCodeReview,
   OctCommentDiscussion,
@@ -91,6 +94,8 @@ export function PrInbox() {
   const [repoId, setRepoId] = useState("");
   const [query, setQuery] = useState("");
   const [editingHandles, setEditingHandles] = useState(false);
+  const [editingTeams, setEditingTeams] = useState(false);
+  const [reviewTeams, setReviewTeams] = useState<string[] | null>(null);
   const [, tick] = useState(0);
 
   const lensParam = PR_LENSES.find((l) => l.value === params.get("lens"))?.value ?? null;
@@ -125,6 +130,18 @@ export function PrInbox() {
       window.removeEventListener("focus", onFocus);
     };
   }, [load]);
+
+  const loadReviewTeams = useCallback(async () => {
+    try {
+      setReviewTeams((await api.getPrInboxTeams()).selected);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't load your review teams");
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadReviewTeams();
+  }, [loadReviewTeams]);
 
   const refreshNow = useCallback(() => void load(true), [load]);
   const { run, runBulk } = usePrActions(refreshNow);
@@ -209,17 +226,36 @@ export function PrInbox() {
         }
         meta={
           data && data.viewer.handles.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
-              <UserRound className="w-3 h-3" />
-              You are {data.viewer.handles.map((h) => `@${h}`).join(", ")}
-              <button
-                type="button"
-                className="text-primary hover:underline"
-                onClick={() => setEditingHandles((v) => !v)}
-              >
-                {editingHandles ? "Done" : "Change"}
-              </button>
-            </span>
+            <>
+              <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+                <UserRound className="w-3 h-3" />
+                You are {data.viewer.handles.map((h) => `@${h}`).join(", ")}
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setEditingHandles((v) => !v)}
+                >
+                  {editingHandles ? "Done" : "Change"}
+                </button>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
+                <UsersRound className="w-3 h-3 shrink-0" />
+                {reviewTeams === null
+                  ? "Review teams"
+                  : reviewTeams.length === 0
+                    ? "No review teams"
+                    : `Reviewing for ${reviewTeams.map((t) => `@${t}`).join(", ")}`}
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => setEditingTeams((v) => !v)}
+                  aria-expanded={editingTeams}
+                  aria-label={editingTeams ? "Done with review teams" : "Change review teams"}
+                >
+                  {editingTeams ? "Done" : "Change"}
+                </button>
+              </span>
+            </>
           ) : null
         }
       />
@@ -241,6 +277,18 @@ export function PrInbox() {
             showGitLab={hasGitLab}
             onSaved={() => {
               setEditingHandles(false);
+              void load();
+            }}
+          />
+        </div>
+      )}
+
+      {editingTeams && (
+        <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
+          <ReviewTeamsForm
+            onSaved={() => {
+              setEditingTeams(false);
+              void loadReviewTeams();
               void load();
             }}
           />

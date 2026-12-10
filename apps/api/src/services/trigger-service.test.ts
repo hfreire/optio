@@ -239,6 +239,34 @@ describe("validateTriggerConfig — the same rules for every target", () => {
     ).toMatch(/ignoreLogins/);
   });
 
+  it("takes review-request teams, which stand in for a login", () => {
+    expect(
+      validateTriggerConfig("github", { events: ["review_requested"], teams: ["acme/int"] }),
+    ).toBeNull();
+    expect(
+      validateTriggerConfig("github", {
+        events: ["review_requested"],
+        login: "jon",
+        teams: ["acme/int"],
+      }),
+    ).toBeNull();
+    expect(
+      validateTriggerConfig("github", {
+        events: ["review_requested", "mentioned"],
+        teams: ["a/b"],
+      }),
+    ).toMatch(/login/);
+    expect(validateTriggerConfig("github", { events: ["review_requested"], teams: [] })).toMatch(
+      /login/,
+    );
+    expect(
+      validateTriggerConfig("github", { events: ["review_requested"], teams: "acme/int" }),
+    ).toMatch(/teams/);
+    expect(
+      validateTriggerConfig("github", { events: ["review_requested"], teams: ["int"] }),
+    ).toMatch(/org\/slug/);
+  });
+
   it("names what's missing", () => {
     expect(validateTriggerConfig("schedule", {})).toMatch(/cronExpression/);
     expect(validateTriggerConfig("webhook", { path: "" })).toMatch(/path/);

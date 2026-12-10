@@ -95,6 +95,22 @@ async function getTokenForUser(
   return refreshed ?? getPatFallback(workspaceId, userId, repo);
 }
 
+/**
+ * The user's own GitHub token, refreshed when it is about to expire, or
+ * null when they have none — never the PAT or installation fallback, for
+ * what only the person's own account can answer.
+ */
+export async function getOwnGitHubToken(userId: string): Promise<string | null> {
+  const fresh = await storedToken(userId, TOKEN_REFRESH_BUFFER_MS);
+  if (fresh) return fresh;
+  try {
+    await retrieveSecret(REFRESH_TOKEN, `user:${userId}`);
+  } catch {
+    return null;
+  }
+  return refreshUserToken(userId);
+}
+
 /** Within one instance, concurrent refreshes of a user share one promise. */
 async function refreshUserToken(
   userId: string,

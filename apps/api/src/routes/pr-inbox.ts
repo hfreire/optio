@@ -5,6 +5,7 @@ import { PR_AGENT_ACTIONS } from "@optio/shared";
 import { requireRole } from "../plugins/auth.js";
 import { ErrorResponseSchema } from "../schemas/common.js";
 import * as prInbox from "../services/pr-inbox-service.js";
+import * as reviewTeams from "../services/review-teams-service.js";
 import { workActor } from "../services/work-ownership.js";
 import { logAction } from "../services/optio-action-service.js";
 import { settingsUserId } from "./work-defaults.js";
@@ -61,6 +62,38 @@ const HandlesResponseSchema = z
     source: z.enum(["linked", "sign-in", "none"]),
   })
   .describe("The viewer's handles after the change");
+
+const ReviewTeamsResponseSchema = z
+  .object({
+    teams: z
+      .array(
+        z.object({
+          slug: z.string().describe("`org/slug`, lowercase"),
+          name: z.string(),
+          org: z.string(),
+        }),
+      )
+      .describe("The caller's GitHub teams (empty when they can't be listed)"),
+    selected: z.array(z.string()).describe("Teams whose review requests count as asking you"),
+    unavailable: z
+      .object({
+        reason: z.enum(["no_own_token", "github_error", "invalid_team"]),
+        message: z.string(),
+      })
+      .nullable()
+      .describe("Why the teams can't be listed, if so"),
+  })
+  .describe("The caller's team review-request setting");
+
+const ReviewTeamsBodySchema = z
+  .object({
+    teams: z.array(z.string().max(200)).max(200).describe("`org/slug` of each ticked team"),
+  })
+  .describe("The teams whose review requests count as asking you");
+
+const ReviewTeamsSavedSchema = z
+  .object({ selected: z.array(z.string()) })
+  .describe("The teams saved");
 
 const AgentBodySchema = z
   .object({
@@ -146,6 +179,57 @@ export async function prInboxRoutes(rawApp: FastifyInstance) {
       } catch (err) {
         if (err instanceof prInbox.PrInboxError) {
           return reply.status(err.status as 400 | 404).send({ error: err.message });
+        }
+        throw err;
+      }
+    },
+  );
+
+  app.get(
+    "/api/pr-inbox/teams",
+    {
+      schema: {
+        operationId: "getPrInboxTeams",
+        summary: "Your GitHub teams and which count as asking you",
+        description:
+          "The caller's GitHub teams (read with their own GitHub token, cached for an hour) " +
+          "and the ones they ticked: a PR with a review request from a ticked team shows " +
+          "as asking them. None are ticked by default. `unavailable` says why the teams " +
+          "can't be listed (no own GitHub token linked).",
+        tags: ["Reviews & PRs"],
+        response: { 200: ReviewTeamsResponseSchema, 404: ErrorResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      const userId = await settingsUserId(req);
+      if (!userId) return reply.status(404).send({ error: "Not signed in" });
+      reply.send(await reviewTeams.getReviewTeamsState(userId));
+    },
+  );
+
+  app.put(
+    "/api/pr-inbox/teams",
+    {
+      schema: {
+        operationId: "setPrInboxTeams",
+        summary: "Choose which teams' review requests count as asking you",
+        tags: ["Reviews & PRs"],
+        body: ReviewTeamsBodySchema,
+        response: {
+          200: ReviewTeamsSavedSchema,
+          400: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+        },
+      },
+    },
+    async (req, reply) => {
+      const userId = await settingsUserId(req);
+      if (!userId) return reply.status(404).send({ error: "Not signed in" });
+      try {
+        reply.send({ selected: await reviewTeams.setReviewTeams(userId, req.body.teams) });
+      } catch (err) {
+        if (err instanceof reviewTeams.ReviewTeamsError) {
+          return reply.status(400).send({ error: err.message });
         }
         throw err;
       }

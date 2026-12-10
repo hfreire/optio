@@ -5056,6 +5056,11 @@ data class GitHubTriggerConfig(
      */
     val login: String? = null,
     /**
+     * GitHub teams (`org/slug`): `review_requested` also fires when one of
+     * these is asked to review, whatever `login` is.
+     */
+    val teams: List<String>? = null,
+    /**
      * Restrict to these `owner/name` repos (empty = any). A scheduled Task
      * with no filter listens to its own repo only.
      */
@@ -5110,7 +5115,7 @@ data class GitHubTriggerConfig(
 @Serializable
 data class GitHubEvent(
     val kinds: List<GitHubEventKind>,
-    /** Logins the event concerns: requested reviewer, assignee, */
+    /** Logins the event concerns (requested reviewer, assignee, */
     val targets: List<String>,
     val repo: String,
     val repoUrl: String,
