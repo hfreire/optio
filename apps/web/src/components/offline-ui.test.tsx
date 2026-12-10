@@ -45,7 +45,7 @@ vi.mock("@/components/layout/theme-provider", () => ({
 
 import { UserMenu } from "./layout/user-menu";
 import { GitHubTokenBanner } from "./token-refresh-banner";
-import { ClusterSummary } from "./dashboard/cluster-summary";
+import { MetricsServerHint } from "./metrics-server-hint";
 import { GuideMarkdown } from "./help/guide-markdown";
 
 const offline = (on: boolean) => {
@@ -88,29 +88,7 @@ describe("avatars", () => {
 });
 
 describe("outside links", () => {
-  const node = { name: "node-1", cpu: "4", memory: "8Gi", cpuPercent: null, memoryUsedGi: null };
-  const showMetrics = () => {
-    const view = render(
-      <ClusterSummary
-        cluster={{
-          nodes: [node],
-          summary: {
-            totalPods: 1,
-            runningPods: 1,
-            agentPods: 0,
-            infraPods: 1,
-            totalNodes: 1,
-            readyNodes: 1,
-          },
-        }}
-        totalCost={0}
-        metricsAvailable={false}
-        metricsHistory={[]}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button"));
-    return view.container.textContent ?? "";
-  };
+  const showMetrics = () => render(<MetricsServerHint />).container.textContent ?? "";
 
   it("are offered by default", () => {
     offline(false);

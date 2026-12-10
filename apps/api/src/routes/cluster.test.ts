@@ -212,6 +212,60 @@ describe("GET /api/cluster/overview", () => {
   });
 });
 
+describe("GET /api/cluster/overview events", () => {
+  let app: FastifyInstance;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    app = await buildTestApp();
+  });
+
+  it("dates an event by its latest occurrence and lists the newest first", async () => {
+    mockListNode.mockResolvedValue({ items: [] });
+    mockListNamespacedPod.mockResolvedValue({ items: [] });
+    mockListNamespacedService.mockResolvedValue({ items: [] });
+    mockListClusterCustomObject.mockRejectedValue(new Error("Forbidden"));
+    mockListNamespacedCustomObject.mockResolvedValue({ items: [] });
+    mockListNamespacedEvent.mockResolvedValue({
+      items: [
+        {
+          type: "Warning",
+          reason: "FailedMount",
+          metadata: { creationTimestamp: new Date("2026-12-10T09:00:00Z") },
+          eventTime: new Date("2026-12-10T11:30:00Z"),
+        },
+        {
+          type: "Normal",
+          reason: "Pulled",
+          lastTimestamp: new Date("2026-12-09T20:00:00Z"),
+          metadata: { creationTimestamp: new Date("2026-12-09T20:00:00Z") },
+        },
+        {
+          type: "Warning",
+          reason: "BackOff",
+          metadata: { creationTimestamp: new Date("2026-12-10T08:00:00Z") },
+          eventTime: new Date("2026-12-10T08:00:00Z"),
+          series: { count: 40, lastObservedTime: new Date("2026-12-10T11:58:00Z") },
+        },
+        { type: "Normal", reason: "Garbled", lastTimestamp: new Date("not a date") },
+      ],
+    });
+
+    const res = await app.inject({ method: "GET", url: "/api/cluster/overview" });
+
+    expect(
+      res
+        .json()
+        .events.map((e: { reason: string; lastTimestamp: string }) => [e.reason, e.lastTimestamp]),
+    ).toEqual([
+      ["BackOff", "2026-12-10T11:58:00.000Z"],
+      ["FailedMount", "2026-12-10T11:30:00.000Z"],
+      ["Pulled", "2026-12-09T20:00:00.000Z"],
+      ["Garbled", undefined],
+    ]);
+  });
+});
+
 describe("GET /api/cluster/pods", () => {
   let app: FastifyInstance;
 

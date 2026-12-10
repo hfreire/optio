@@ -1,6 +1,5 @@
 export { UsagePanel } from "./usage-panel.js";
-export { ClusterSummary } from "./cluster-summary.js";
-export { PodsList } from "./pods-list.js";
+export { ClusterHealth } from "./cluster-health.js";
 export { WelcomeHero } from "./welcome-hero.js";
 export { AgentComparison } from "./agent-comparison.js";
 export { RecentActivity } from "./recent-activity.js";

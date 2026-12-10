@@ -1,7 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { KubeConfig, CoreV1Api, AppsV1Api, CustomObjectsApi } from "@kubernetes/client-node";
+import {
+  KubeConfig,
+  CoreV1Api,
+  AppsV1Api,
+  CustomObjectsApi,
+  type CoreV1Event,
+} from "@kubernetes/client-node";
 import { db } from "../db/client.js";
 import { tasks, podHealthEvents, repos } from "../db/schema.js";
 import { getRepoPodView, listRepoPodViews } from "../services/repo-pool-service.js";
@@ -43,6 +49,15 @@ const UpdateResponseSchema = z.object({
   targetVersion: z.string(),
   message: z.string(),
 });
+
+// Events written through events.k8s.io/v1 leave lastTimestamp unset and
+// count repeats in `series`; creationTimestamp is only the first occurrence.
+function latestOccurrence(e: CoreV1Event): string | undefined {
+  const at =
+    e.lastTimestamp ?? e.series?.lastObservedTime ?? e.eventTime ?? e.metadata?.creationTimestamp;
+  const ms = at == null ? NaN : new Date(at).getTime();
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
 
 function getK8sConfig() {
   const kc = new KubeConfig();
@@ -264,11 +279,7 @@ export async function clusterRoutes(rawApp: FastifyInstance) {
         }));
 
         const events = (eventList.items ?? [])
-          .sort((a, b) => {
-            const aTime = a.lastTimestamp ?? a.metadata?.creationTimestamp ?? "";
-            const bTime = b.lastTimestamp ?? b.metadata?.creationTimestamp ?? "";
-            return String(bTime).localeCompare(String(aTime));
-          })
+          .sort((a, b) => (latestOccurrence(b) ?? "").localeCompare(latestOccurrence(a) ?? ""))
           .slice(0, 20)
           .map((e) => ({
             type: e.type,
@@ -276,7 +287,7 @@ export async function clusterRoutes(rawApp: FastifyInstance) {
             message: e.message,
             involvedObject: e.involvedObject?.name,
             count: e.count,
-            lastTimestamp: e.lastTimestamp ?? e.metadata?.creationTimestamp,
+            lastTimestamp: latestOccurrence(e),
           }));
 
         // Get Optio-specific data (scoped to workspace if available)

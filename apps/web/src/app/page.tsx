@@ -7,9 +7,8 @@ import { PageHeader } from "@/components/page-header";
 import { Button, ButtonLink } from "@/components/ui/button";
 import {
   UsagePanel,
-  ClusterSummary,
+  ClusterHealth,
   RecentActivity,
-  PodsList,
   WelcomeHero,
   AgentComparison,
   NeedsYou,
@@ -32,13 +31,10 @@ export default function OverviewPage() {
   usePageTitle("Overview");
   const {
     taskStats,
-    recentTasks,
     repoCount,
     cluster,
     loading,
     usage,
-    metricsAvailable,
-    metricsHistory,
     localTerminals = [],
     localHosts = [],
     attentionTasks = [],
@@ -100,20 +96,6 @@ export default function OverviewPage() {
   // ── How far along am I on each agent subscription? ─────────────────
   const providerLimits = collectProviderLimits(usage, localHosts);
 
-  const totalCost = recentTasks.reduce((sum: number, t: any) => {
-    return sum + (t.costUsd ? parseFloat(t.costUsd) : 0);
-  }, 0);
-
-  const {
-    pods,
-    events,
-    repoPods: repoPodRecords,
-  } = cluster ?? {
-    pods: [],
-    events: [],
-    repoPods: [],
-  };
-
   return (
     <div className="page-column py-6 space-y-6 stagger">
       <PageHeader
@@ -166,6 +148,8 @@ export default function OverviewPage() {
 
       <UpdateBanner />
 
+      <ClusterHealth cluster={cluster} />
+
       {onboarding && <GettingStarted />}
 
       <NeedsYou items={needsYou} />
@@ -185,21 +169,8 @@ export default function OverviewPage() {
         usage?.authFailures?.github ||
         usage?.hasRecentAuthFailure) && <UsagePanel usage={usage} onRefresh={refreshUsage} />}
 
-      <ClusterSummary
-        cluster={cluster}
-        totalCost={totalCost}
-        metricsAvailable={metricsAvailable}
-        metricsHistory={metricsHistory}
-      />
-
       <div className="[column-width:28rem] [column-gap:2rem] [&>*]:break-inside-avoid [&>*]:mb-8 [&>*:last-child]:mb-0">
         <RecentRuns runs={recentRuns.length > 0 ? recentRuns : []} />
-        <PodsList
-          pods={pods}
-          events={events}
-          recentTasks={recentTasks}
-          repoPodRecords={repoPodRecords ?? []}
-        />
         <RecentActivity />
       </div>
     </div>

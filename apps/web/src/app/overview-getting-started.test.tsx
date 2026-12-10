@@ -30,9 +30,8 @@ vi.mock("@/components/dashboard/getting-started", () => ({
 }));
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
-  ClusterSummary: () => null,
+  ClusterHealth: () => null,
   RecentActivity: () => null,
-  PodsList: () => null,
   // The hero renders the checklist it's handed in place of its steps.
   WelcomeHero: ({ checklist }: { checklist?: (onShowing: (s: boolean) => void) => ReactNode }) => (
     <div data-testid="welcome-hero">
@@ -50,13 +49,10 @@ vi.mock("@/components/dashboard", () => ({
 vi.mock("@/hooks/use-dashboard-data", () => ({
   useDashboardData: () => ({
     taskStats: { total: mocks.total, running: 0, failed: 0, needsAttention: 0 },
-    recentTasks: [],
     repoCount: 1,
     cluster: { pods: [], events: [], repoPods: [] },
     loading: false,
     usage: null,
-    metricsAvailable: false,
-    metricsHistory: [],
     refresh: vi.fn(),
     refreshUsage: vi.fn(),
   }),
