@@ -18,7 +18,7 @@ vi.mock("@kubernetes/client-node", async (importOriginal) => {
 });
 
 const { ApiException, PatchStrategy } = await import("@kubernetes/client-node");
-const { createIfMissing, createOrPatch, deleteIfExists, listPvcNames } =
+const { addLabels, createIfMissing, createOrPatch, deleteIfExists, listPvcNames } =
   await import("./k8s-objects.js");
 
 const configMap = {
@@ -109,5 +109,31 @@ describe("listPvcNames", () => {
       namespace: "optio",
       labelSelector: "optio.type=cache-pvc",
     });
+  });
+});
+
+describe("addLabels", () => {
+  it("merge-patches only the labels", async () => {
+    await addLabels(
+      {
+        apiVersion: "v1",
+        kind: "PersistentVolumeClaim",
+        metadata: { name: "p", namespace: "ns", labels: { "optio.type": "home-pvc" } },
+        spec: { resources: { requests: { storage: "5Gi" } } },
+      } as Parameters<typeof addLabels>[0],
+      { "optio.repo": "abc" },
+    );
+    expect(objects.patch).toHaveBeenCalledWith(
+      {
+        apiVersion: "v1",
+        kind: "PersistentVolumeClaim",
+        metadata: { name: "p", namespace: "ns", labels: { "optio.repo": "abc" } },
+      },
+      undefined,
+      undefined,
+      "optio",
+      undefined,
+      PatchStrategy.MergePatch,
+    );
   });
 });

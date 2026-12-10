@@ -1,4 +1,4 @@
-import { isolatedPodResource } from "./pod-isolation.js";
+import { isolatedPodResource, REPO_LABEL, repoLabel } from "./pod-isolation.js";
 import { eq, and } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { repoSharedDirectories, repos } from "../db/schema.js";
@@ -8,7 +8,7 @@ import { MAX_CACHE_SIZE_PER_DIR_GI, MAX_CACHE_SIZE_TOTAL_GI } from "@optio/share
 import type { ContainerHandle } from "@optio/shared";
 import type { V1PersistentVolumeClaim } from "@kubernetes/client-node";
 import { getRuntime } from "./container-service.js";
-import { createIfMissing, deleteIfExists, listPvcNames } from "./k8s-objects.js";
+import { addLabels, createIfMissing, deleteIfExists, listPvcNames } from "./k8s-objects.js";
 
 export type SharedDirectory = typeof repoSharedDirectories.$inferSelect;
 
@@ -224,6 +224,7 @@ export async function ensureCachePvcForPod(
   instanceIndex: number,
   sharedDirs: SharedDirectory[],
   isolationKey?: string,
+  workspaceId?: string | null,
 ): Promise<{
   pvcName: string;
   volumeMounts: Array<{ mountPath: string; subPath: string }>;
@@ -241,7 +242,11 @@ export async function ensureCachePvcForPod(
       metadata: {
         name: pvcName,
         namespace: process.env.OPTIO_NAMESPACE ?? "optio",
-        labels: { "managed-by": "optio", "optio.type": "cache-pvc" },
+        labels: {
+          "managed-by": "optio",
+          "optio.type": "cache-pvc",
+          [REPO_LABEL]: repoLabel(repoUrl, workspaceId),
+        },
       },
       spec: {
         accessModes: ["ReadWriteOnce"],
@@ -251,6 +256,10 @@ export async function ensureCachePvcForPod(
     } satisfies V1PersistentVolumeClaim;
     if (await createIfMissing(pvc)) {
       logger.info({ pvcName, totalSizeGi }, "Created cache PVC for repo pod");
+    } else {
+      await addLabels(pvc, { [REPO_LABEL]: repoLabel(repoUrl, workspaceId) }).catch((err) =>
+        logger.warn({ err, pvcName }, "Could not label the cache PVC with its repo"),
+      );
     }
   } catch (err) {
     logger.warn({ err, pvcName }, "Failed to create cache PVC");
@@ -380,14 +389,16 @@ export async function getSharedDirectoryUsage(
 /**
  * Clean up all cache PVCs for a repo URL.
  */
-export async function cleanupCachePvcsForRepo(repoUrl: string): Promise<void> {
-  const slug = repoUrl.replace(/[^a-zA-Z0-9]/g, "-").slice(0, 40);
-  const pvcPrefix = `optio-cache-${slug}`;
+export async function cleanupCachePvcsForRepo(
+  repoUrl: string,
+  workspaceId: string | null,
+): Promise<void> {
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
 
   try {
-    const pvcNames = (await listPvcNames(namespace, "optio.type=cache-pvc")).filter((n) =>
-      n.startsWith(pvcPrefix),
+    const pvcNames = await listPvcNames(
+      namespace,
+      `${REPO_LABEL}=${repoLabel(repoUrl, workspaceId)},optio.type=cache-pvc`,
     );
 
     for (const name of pvcNames) {
@@ -408,16 +419,18 @@ export async function cleanupCachePvcsForRepo(repoUrl: string): Promise<void> {
 }
 
 /**
- * Clean up home PVCs for a repo URL (fixes pre-existing leak).
+ * Delete the home and workspace PVCs of a repo, found by REPO_LABEL.
  */
-export async function cleanupHomePvcsForRepo(repoUrl: string): Promise<void> {
-  const slug = repoUrl.replace(/[^a-zA-Z0-9]/g, "-").slice(0, 40);
-  const pvcPrefix = `optio-home-${slug}`;
+export async function cleanupHomePvcsForRepo(
+  repoUrl: string,
+  workspaceId: string | null,
+): Promise<void> {
   const namespace = process.env.OPTIO_NAMESPACE ?? "optio";
 
   try {
-    const pvcNames = (await listPvcNames(namespace, "optio.type=home-pvc")).filter((n) =>
-      n.startsWith(pvcPrefix),
+    const pvcNames = await listPvcNames(
+      namespace,
+      `${REPO_LABEL}=${repoLabel(repoUrl, workspaceId)},optio.type in (home-pvc,workspace-pvc)`,
     );
 
     for (const name of pvcNames) {
