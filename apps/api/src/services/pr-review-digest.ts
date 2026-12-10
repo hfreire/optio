@@ -2,7 +2,7 @@ import { PrReviewState, type PrReviewDigest, type PrReviewDigestItem } from "@op
 import { and, eq, gt, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { prReviewRuns, prReviews } from "../db/schema.js";
-import { preferredReview } from "./pr-review-service.js";
+import { ACTIVE_PR_REVIEW_STATES, preferredReview } from "./pr-review-service.js";
 
 const DAY_MS = 24 * 3_600_000;
 const WEEK_MS = 7 * DAY_MS;
@@ -14,7 +14,6 @@ const IN_FLIGHT: readonly PrReviewState[] = [
   PrReviewState.WAITING_CI,
   PrReviewState.REVIEWING,
 ];
-const ACTIVE = [...IN_FLIGHT, PrReviewState.READY];
 
 type Row = typeof prReviews.$inferSelect;
 
@@ -54,12 +53,16 @@ export async function getPrReviewDigest(
     db
       .select()
       .from(prReviews)
-      .where(and(inWorkspace, inArray(prReviews.state, ACTIVE))),
+      .where(and(inWorkspace, inArray(prReviews.state, [...ACTIVE_PR_REVIEW_STATES]))),
     db
       .select()
       .from(prReviews)
       .where(
-        and(inWorkspace, notInArray(prReviews.state, ACTIVE), gt(prReviews.updatedAt, weekAgo)),
+        and(
+          inWorkspace,
+          notInArray(prReviews.state, [...ACTIVE_PR_REVIEW_STATES]),
+          gt(prReviews.updatedAt, weekAgo),
+        ),
       )
       .orderBy(sql`${prReviews.updatedAt} DESC`)
       .limit(MAX_SETTLED_ROWS),
