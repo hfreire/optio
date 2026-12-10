@@ -4,7 +4,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { api } from "@/lib/api-client";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn, formatDuration, formatRelativeTime } from "@/lib/utils";
 import { usePageTitle } from "@/hooks/use-page-title";
 import { usePrReviewLogs } from "@/hooks/use-pr-review-logs";
 import {
@@ -830,6 +830,7 @@ export default function ReviewDetailPage({ params }: { params: Promise<{ id: str
                   : review.state === "queued"
                     ? "Queued — a worker will pick this up shortly."
                     : "Agent is reviewing the PR. The draft will appear above when it's done."}
+                {review.state === "reviewing" && <RunActivity run={runs[0]} />}
               </div>
             </div>
           )}
@@ -875,5 +876,26 @@ export default function ReviewDetailPage({ params }: { params: Promise<{ id: str
         )}
       </div>
     </div>
+  );
+}
+
+function RunActivity({
+  run,
+}: {
+  run?: { startedAt: string | null; lastActivityAt: string | null };
+}) {
+  if (!run?.startedAt && !run?.lastActivityAt) return null;
+  return (
+    <span className="ml-auto flex shrink-0 flex-col items-end tabular-nums sm:flex-row sm:gap-3">
+      {run.startedAt && <span>Running for {formatDuration(run.startedAt)}</span>}
+      {run.lastActivityAt && (
+        <span>
+          Last activity{" "}
+          <time dateTime={run.lastActivityAt} title={new Date(run.lastActivityAt).toLocaleString()}>
+            {formatRelativeTime(run.lastActivityAt)}
+          </time>
+        </span>
+      )}
+    </span>
   );
 }
