@@ -21,6 +21,7 @@ vi.mock("@/components/update-banner", () => ({
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
   ClusterSummary: () => null,
+  PrReviewsPanel: () => null,
   RecentActivity: () => <div data-testid="recent-activity" />,
   PodsList: () => <div data-testid="pods-list" />,
   WelcomeHero: () => <div data-testid="welcome-hero" />,

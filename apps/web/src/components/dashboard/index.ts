@@ -8,3 +8,4 @@ export { RecentRuns } from "./recent-runs.js";
 export { LimitsPanel, collectProviderLimits } from "./limits-panel.js";
 export { NeedsYou, collectNeedsYou } from "./needs-you.js";
 export { WorkBoard } from "./work-board.js";
+export { PrReviewsPanel } from "./pr-reviews-panel.js";

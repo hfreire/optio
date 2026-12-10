@@ -14,6 +14,7 @@ import { requireRole } from "../plugins/auth.js";
 import { getRepoByUrl } from "../services/repo-service.js";
 import { listLogs } from "../services/run-log-service.js";
 import * as prReviewService from "../services/pr-review-service.js";
+import { getPrReviewDigest } from "../services/pr-review-digest.js";
 import { logger } from "../logger.js";
 import { logAction } from "../services/optio-action-service.js";
 import { ErrorResponseSchema, IdParamsSchema } from "../schemas/common.js";
@@ -151,6 +152,36 @@ const PrReviewListResponseSchema = z
   .object({ reviews: z.array(PrReviewSchema) })
   .describe("List of PR reviews");
 
+const PrReviewDigestItemSchema = z.object({
+  id: z.string(),
+  prUrl: z.string(),
+  prNumber: z.number().int(),
+  repo: z.string(),
+  state: z.string(),
+  verdict: z.string().nullable(),
+  origin: z.string(),
+  autoSubmitted: z.boolean(),
+  commentCount: z.number().int(),
+  errorMessage: z.string().nullable(),
+  updatedAt: z.string(),
+  submittedAt: z.string().nullable(),
+});
+
+const PrReviewDigestResponseSchema = z
+  .object({
+    digest: z.object({
+      needsYou: z.array(PrReviewDigestItemSchema),
+      inFlight: z.array(PrReviewDigestItemSchema),
+      recent: z.array(PrReviewDigestItemSchema),
+      week: z.object({
+        posted: z.number().int(),
+        autoPosted: z.number().int(),
+        medianRunMinutes: z.number().nullable(),
+      }),
+    }),
+  })
+  .describe("The workspace's reviews at a glance");
+
 const PrReviewRunsResponseSchema = z
   .object({ runs: z.array(PrReviewRunSchema) })
   .describe("Runs under a PR review");
@@ -264,6 +295,25 @@ export async function prReviewRoutes(rawApp: FastifyInstance) {
         logger.warn({ err, prUrl: req.body.prUrl }, "Failed to launch PR review");
         reply.status(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
+    },
+  );
+
+  // ── Reviews at a glance (the Overview) ───────────────────────────────
+  app.get(
+    "/api/pr-reviews/digest",
+    {
+      schema: {
+        operationId: "getPrReviewDigest",
+        summary: "The workspace's PR reviews at a glance",
+        description:
+          "Drafts waiting to be submitted, stale and failed reviews, reviews " +
+          "in flight, those posted in the last day, and the week's counts.",
+        tags: ["Reviews & PRs"],
+        response: { 200: PrReviewDigestResponseSchema },
+      },
+    },
+    async (req, reply) => {
+      reply.send({ digest: await getPrReviewDigest(req.user?.workspaceId ?? null) });
     },
   );
 
