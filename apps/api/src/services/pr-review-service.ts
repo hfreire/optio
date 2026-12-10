@@ -180,6 +180,7 @@ async function fetchPrContext(
   userId?: string,
 ): Promise<{
   prTitle: string;
+  prAuthor?: string | null;
   prBody: string;
   headSha: string;
   existingReviews: string;
@@ -193,6 +194,7 @@ async function fetchPrContext(
 
   const out = {
     prTitle: "",
+    prAuthor: null as string | null,
     prBody: "",
     headSha: "",
     existingReviews: "",
@@ -202,6 +204,7 @@ async function fetchPrContext(
 
   const prData = await platform.getPullRequest(ri, prNumber);
   out.prTitle = prData.title;
+  out.prAuthor = prData.author;
   out.prBody = prData.body;
   out.headSha = prData.headSha;
 
@@ -664,6 +667,7 @@ export async function enqueueReviewRun(
   // Chat turns reuse the prior session and just forward the user's text.
   let renderedPrompt: string;
   let taskFileContent: string;
+  let prDetails: { prTitle?: string; prAuthor?: string | null } = {};
   let headSha = review.headSha;
   let threadMarks: PrReviewThreadWatermarks | undefined;
   if (kind === "chat") {
@@ -673,6 +677,7 @@ export async function enqueueReviewRun(
     const prContext =
       opts.prContext ?? (await fetchPrContext(review.repoUrl, review.prNumber, opts.createdBy));
     headSha = prContext.headSha || headSha;
+    prDetails = { prTitle: prContext.prTitle, prAuthor: prContext.prAuthor };
 
     const template =
       repoConfig.reviewPromptTemplate ??
@@ -762,6 +767,7 @@ export async function enqueueReviewRun(
         prompt: renderedPrompt,
         resumeSessionId: opts.resumeSessionId ?? null,
         metadata: {
+          ...prDetails,
           taskFileContent,
           taskFilePath: REVIEW_TASK_FILE_PATH,
           claudeModel: repoConfig.reviewModel ?? "sonnet",
@@ -835,6 +841,72 @@ export async function listPrReviewRuns(prReviewId: string): Promise<PrReviewRun[
     .from(prReviewRuns)
     .where(eq(prReviewRuns.prReviewId, prReviewId))
     .orderBy(desc(prReviewRuns.createdAt));
+}
+
+/** Unfinished runs first, then the newest; chat turns are not reviews and are left out. */
+export async function listRecentReviewRuns(input: {
+  workspaceId?: string | null;
+  repoUrl?: string;
+  search?: string;
+  limit: number;
+}) {
+  const prTitle = sql<string | null>`${prReviewRuns.metadata}->>'prTitle'`;
+  const needle = input.search?.trim().replace(/^#/, "");
+  return db
+    .select({
+      id: prReviewRuns.id,
+      prReviewId: prReviewRuns.prReviewId,
+      prNumber: prReviews.prNumber,
+      prTitle,
+      prUrl: prReviews.prUrl,
+      repoOwner: prReviews.repoOwner,
+      repoName: prReviews.repoName,
+      kind: prReviewRuns.kind,
+      launchReason: sql<string | null>`${prReviewRuns.metadata}->>'launchReason'`,
+      state: prReviewRuns.state,
+      verdict: sql<string | null>`${prReviewRuns.metadata}->>'verdict'`,
+      costUsd: prReviewRuns.costUsd,
+      errorMessage: prReviewRuns.errorMessage,
+      createdAt: prReviewRuns.createdAt,
+      startedAt: prReviewRuns.startedAt,
+      completedAt: prReviewRuns.completedAt,
+      lastActivityAt: prReviewRuns.lastActivityAt,
+    })
+    .from(prReviewRuns)
+    .innerJoin(prReviews, eq(prReviewRuns.prReviewId, prReviews.id))
+    .where(
+      and(
+        sql`${prReviewRuns.kind} <> 'chat'`,
+        input.workspaceId ? eq(prReviews.workspaceId, input.workspaceId) : undefined,
+        input.repoUrl ? eq(prReviews.repoUrl, input.repoUrl) : undefined,
+        needle
+          ? sql`strpos(lower(concat_ws(chr(10), ${prTitle}, ${prReviews.prNumber}, ${prReviews.repoOwner} || '/' || ${prReviews.repoName}, ${prReviewRuns.metadata}->>'prAuthor')), lower(${needle})) > 0`
+          : undefined,
+      ),
+    )
+    .orderBy(
+      desc(sql`${prReviewRuns.state} IN ('queued', 'provisioning', 'running')`),
+      desc(prReviewRuns.createdAt),
+    )
+    .limit(input.limit);
+}
+
+/** The repos `listRecentReviewRuns` has runs for. */
+export async function listReviewedRepos(workspaceId?: string | null) {
+  // repoUrl is lowercased; owner and name keep the case of the URL each review was launched with.
+  const fullName = sql<string>`min(${prReviews.repoOwner} || '/' || ${prReviews.repoName})`;
+  return db
+    .select({ repoUrl: prReviews.repoUrl, fullName })
+    .from(prReviewRuns)
+    .innerJoin(prReviews, eq(prReviewRuns.prReviewId, prReviews.id))
+    .where(
+      and(
+        sql`${prReviewRuns.kind} <> 'chat'`,
+        workspaceId ? eq(prReviews.workspaceId, workspaceId) : undefined,
+      ),
+    )
+    .groupBy(prReviews.repoUrl)
+    .orderBy(prReviews.repoUrl);
 }
 
 export async function getLatestRun(prReviewId: string): Promise<PrReviewRun | null> {
@@ -925,6 +997,14 @@ export async function parseReviewOutput(runId: string, draftFile = ""): Promise<
   updates.heldThreads = heldNow;
   if (seen) updates.threadWatermarks = raiseWatermarks(seen);
 
+  if (updates.verdict && ["initial", "rereview"].includes(run.kind)) {
+    await db
+      .update(prReviewRuns)
+      .set({
+        metadata: sql`COALESCE(${prReviewRuns.metadata}, '{}'::jsonb) || ${JSON.stringify({ verdict: updates.verdict })}::jsonb`,
+      })
+      .where(eq(prReviewRuns.id, run.id));
+  }
   await db.update(prReviews).set(updates).where(eq(prReviews.id, review.id));
   if (followUp) {
     await settleFollowUp(review, runId, newlyHeld);

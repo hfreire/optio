@@ -223,6 +223,20 @@ describe("PR review pipeline", () => {
     expect(screen.getByText("2 runs · $0.5000")).toBeInTheDocument();
   });
 
+  it("says why the latest review started, whatever was asked in chat since", () => {
+    render(
+      <ReviewPipelineTimeline
+        review={{ state: "ready" }}
+        runs={[
+          { kind: "chat" },
+          { kind: "rereview", metadata: { launchReason: "new_commits" } },
+          { kind: "initial", metadata: { launchReason: "new_pr" } },
+        ]}
+      />,
+    );
+    expect(screen.getByText("New commits · 3 runs")).toBeInTheDocument();
+  });
+
   it("shows submitted reviews as completed, including automatic submission", () => {
     const { container } = render(
       <ReviewPipelineTimeline

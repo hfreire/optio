@@ -7,6 +7,8 @@ import { ThreadActionsNotAppliedError } from "../services/pr-review-thread-actio
 const mockLaunchPrReview = vi.fn();
 const mockGetPrReview = vi.fn();
 const mockListPrReviewRuns = vi.fn();
+const mockListRecentReviewRuns = vi.fn();
+const mockListReviewedRepos = vi.fn();
 const mockGetLatestRun = vi.fn();
 const mockUpdatePrReviewDraft = vi.fn();
 const mockSubmitReview = vi.fn();
@@ -20,6 +22,8 @@ vi.mock("../services/pr-review-service.js", () => ({
   launchPrReview: (...args: unknown[]) => mockLaunchPrReview(...args),
   getPrReview: (...args: unknown[]) => mockGetPrReview(...args),
   listPrReviewRuns: (...args: unknown[]) => mockListPrReviewRuns(...args),
+  listRecentReviewRuns: (...args: unknown[]) => mockListRecentReviewRuns(...args),
+  listReviewedRepos: (...args: unknown[]) => mockListReviewedRepos(...args),
   getLatestRun: (...args: unknown[]) => mockGetLatestRun(...args),
   updatePrReviewDraft: (...args: unknown[]) => mockUpdatePrReviewDraft(...args),
   submitReview: (...args: unknown[]) => mockSubmitReview(...args),
@@ -93,6 +97,39 @@ describe("POST /api/pr-reviews", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: "Could not parse PR URL" });
+  });
+});
+
+describe("GET /api/pr-review-runs", () => {
+  it("lists the caller's workspace's runs", async () => {
+    vi.clearAllMocks();
+    mockListRecentReviewRuns.mockResolvedValue([]);
+    const repos = [{ repoUrl: "https://github.com/o/r", fullName: "o/r" }];
+    mockListReviewedRepos.mockResolvedValue(repos);
+    const app = await buildRouteTestApp(prReviewRoutes);
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/pr-review-runs?limit=20&search=%23843&repoUrl=${encodeURIComponent(repos[0].repoUrl)}`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ runs: [], repos });
+    expect(mockListRecentReviewRuns).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      repoUrl: repos[0].repoUrl,
+      search: "#843",
+      limit: 20,
+    });
+    expect(mockListReviewedRepos).toHaveBeenCalledWith("ws-1");
+
+    const longestTitle = await app.inject({
+      method: "GET",
+      url: `/api/pr-review-runs?search=${"a".repeat(256)}`,
+    });
+    expect(longestTitle.statusCode).toBe(200);
+
+    const tooMany = await app.inject({ method: "GET", url: "/api/pr-review-runs?limit=501" });
+    expect(tooMany.statusCode).toBe(400);
   });
 });
 

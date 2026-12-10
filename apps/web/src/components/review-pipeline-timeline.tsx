@@ -1,5 +1,6 @@
 import { Clock, Server, Eye, CircleCheckBig, CheckCircle2 } from "lucide-react";
 import { PipelineStageRow, type PipelineStage } from "./pipeline-timeline.js";
+import { LAUNCH_REASONS } from "@/lib/review-launch-reasons";
 import { formatDuration } from "@/lib/utils";
 
 /**
@@ -44,9 +45,10 @@ function deriveReviewStages(review: any, runs: any[]): PipelineStage[] {
 
   // Pick the most recent run that's relevant for the "Reviewing" stage detail.
   const latestRun = runs[0];
+  const launchReason = LAUNCH_REASONS[runs.find((r) => r.kind !== "chat")?.metadata?.launchReason];
   const reviewingDetail =
     runs.length > 0
-      ? `${runs.length} run${runs.length > 1 ? "s" : ""}${
+      ? `${launchReason ? `${launchReason} · ` : ""}${runs.length} run${runs.length > 1 ? "s" : ""}${
           latestRun?.costUsd ? ` · $${parseFloat(latestRun.costUsd).toFixed(4)}` : ""
         }`
       : undefined;
