@@ -232,6 +232,24 @@ describe("a StatefulSet repo pod that starts after its creator gave up (issue #8
     expect(await picking).toMatchObject({ id: row.id, state: "ready", podName });
   });
 
+  it("a dispatch whose row the sweep recovers meanwhile picks again and takes it", async () => {
+    const repoUrl = nextRepo();
+    const { row, podName } = await creatorTimesOut(repoUrl);
+    cluster.pods.set(podName, "pending");
+
+    const picking = pick(repoUrl);
+    await sleep(300);
+    cluster.pods.set(podName, "running");
+    await sweepPods();
+
+    expect(await picking).toMatchObject({ id: row.id, state: "ready", podName });
+    const events = await db
+      .select()
+      .from(podHealthEvents)
+      .where(eq(podHealthEvents.repoPodId, row.id));
+    expect(events.map((e) => e.eventType)).toEqual(["healthy"]);
+  });
+
   it("a dispatch refuses the row when the cluster can't be asked", async () => {
     const repoUrl = nextRepo();
     const { row, podName } = await creatorTimesOut(repoUrl);

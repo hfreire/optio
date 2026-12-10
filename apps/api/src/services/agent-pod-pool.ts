@@ -35,9 +35,11 @@ export const STALE_PROVISIONING_MS = parseIntEnv("OPTIO_STALE_PROVISIONING_MS", 
 const WORKLOAD_CREATE_GRACE_MS = 30_000;
 /**
  * How long a dispatch waits for the pod of a StatefulSet row its creator gave
- * up on (`error`, pod named) to start before refusing the row.
+ * up on (`error`, pod named) to start before refusing the row: about one
+ * health sweep, which recovers it otherwise. The run holds its concurrency
+ * slot meanwhile.
  */
-const ERROR_POD_START_WAIT_MS = parseIntEnv("OPTIO_ERROR_POD_START_WAIT_MS", 120_000);
+const ERROR_POD_START_WAIT_MS = parseIntEnv("OPTIO_ERROR_POD_START_WAIT_MS", 60_000);
 /** How many times a scale-up retries after losing an instance-index race. */
 const CREATE_RACE_RETRIES = 3;
 
@@ -353,7 +355,8 @@ async function waitForErrorPodStart(
     }
     const now = await getPod(pod.id);
     if (now?.state !== "error" || now.podName !== podName) return "changed";
-    if (Date.now() >= deadline) return null;
+    // Written so a NaN deadline (an unparsable env value) means no wait, not forever.
+    if (!(Date.now() < deadline)) return null;
     await new Promise((r) => setTimeout(r, 2000));
   }
 }
