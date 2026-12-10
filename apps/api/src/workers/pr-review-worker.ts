@@ -76,6 +76,7 @@ import { buildAgentEnvironment } from "../services/agent-environment-service.js"
 import { applyGitAccess, requiredGitTokenSecret } from "../services/git-access-env.js";
 import { buildInitialClaudeStreamMessage } from "../services/pooled-agent-command.js";
 import { buildAgentCommand } from "./task-worker.js";
+import { claudeSubscriptionGatewayEnv } from "../services/claude-subscription-gateway.js";
 
 const bullmqOpts = getBullMQOptions();
 
@@ -500,6 +501,7 @@ export function startPrReviewWorker() {
           .where(eq(prReviewRuns.id, runId));
 
         // ── Build command + start ────────────────────────────────
+        Object.assign(allEnv, claudeSubscriptionGatewayEnv(agentType, { ...podEnv, ...allEnv }));
         const agentCommand = buildAgentCommand(agentType, allEnv, {
           resumeSessionId: run.resumeSessionId ?? undefined,
           isReview: true,

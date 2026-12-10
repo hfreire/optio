@@ -114,6 +114,7 @@ import {
 import { applyGitAccess, requiredGitTokenSecret } from "../services/git-access-env.js";
 import { activityFlusher } from "../services/activity-flush.js";
 import { TASK_CLAIM_KEY, withClaimLock } from "../services/claim-lock.js";
+import { claudeSubscriptionGatewayEnv } from "../services/claude-subscription-gateway.js";
 
 const bullmqOpts = getBullMQOptions();
 
@@ -805,6 +806,10 @@ export function startTaskWorker() {
         // exists as a tasks.taskType — external PR reviews run under
         // pr_review_runs via pr-review-worker.ts.
         const isReviewTask = !!reviewOverride || task.taskType === "review";
+        Object.assign(
+          allEnv,
+          claudeSubscriptionGatewayEnv(task.agentType, { ...podEnv, ...allEnv }),
+        );
         const agentCommand = buildAgentCommand(task.agentType, allEnv, {
           resumeSessionId,
           resumePrompt,
