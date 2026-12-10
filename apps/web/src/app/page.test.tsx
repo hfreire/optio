@@ -20,7 +20,9 @@ vi.mock("@/components/update-banner", () => ({
 // Stub every dashboard sub-component to a simple placeholder.
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
-  ClusterHealth: () => null,
+  ClusterHealth: ({ cluster }: { cluster: { summary?: { totalNodes: number } } | null }) => (
+    <div data-testid="cluster-health">{cluster?.summary?.totalNodes}</div>
+  ),
   RecentActivity: () => <div data-testid="recent-activity" />,
   WelcomeHero: () => <div data-testid="welcome-hero" />,
   AgentComparison: () => null,
@@ -84,6 +86,18 @@ import { useWorkFeed } from "@/hooks/use-work-feed";
 
 describe("OverviewPage — failed-tasks banner removed", () => {
   afterEach(() => cleanup());
+
+  it("hands the cluster snapshot to the health line", () => {
+    vi.mocked(useDashboardData).mockReturnValue(
+      makeDashboardData({
+        cluster: { pods: [], events: [], repoPods: [], summary: { totalNodes: 3 } },
+      }) as any,
+    );
+
+    render(<OverviewPage />);
+
+    expect(screen.getByTestId("cluster-health")).toHaveTextContent("3");
+  });
 
   it("does not render the 'failed today' banner even when tasks have failures", () => {
     vi.mocked(useDashboardData).mockReturnValue(

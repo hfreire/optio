@@ -7,7 +7,13 @@ const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
 
 const healthy = {
   summary: { totalNodes: 2, readyNodes: 2 },
-  pods: [{ status: "Running" }, { status: "Completed" }, { status: "ContainerCreating" }],
+  pods: [
+    { phase: "Running", status: "Running" },
+    { phase: "Succeeded", status: "Completed" },
+    { phase: "Pending", status: "ContainerCreating" },
+    { phase: "Failed", status: "Error" },
+    { phase: "Failed", status: "Evicted" },
+  ],
   repoPods: [{ state: "ready" }, { state: "provisioning" }],
   events: [
     { type: "Normal", lastTimestamp: minutesAgo(1) },
@@ -30,7 +36,7 @@ describe("clusterProblems", () => {
             { status: "Running" },
             { status: "CrashLoopBackOff" },
             { status: "ImagePullBackOff" },
-            { status: "Error" },
+            { phase: "Running", status: "Error" },
           ],
           repoPods: [{ state: "error" }, { state: "ready" }],
           events: [

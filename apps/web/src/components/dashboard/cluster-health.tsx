@@ -3,12 +3,15 @@ import { AlertTriangle } from "lucide-react";
 
 interface ClusterSnapshot {
   summary?: { totalNodes: number; readyNodes: number };
-  pods?: Array<{ status?: string }>;
+  pods?: Array<{ phase?: string; status?: string }>;
   repoPods?: Array<{ state?: string }>;
   events?: Array<{ type?: string; lastTimestamp?: string }>;
 }
 
-const FAILING_POD = /BackOff|Err|Fail|OOM|Unknown|Evicted/;
+const FAILING_POD = /BackOff|Err|Fail|OOM|Unknown/;
+// Finished pods linger as Job history or eviction leftovers long after the
+// workload recovered.
+const FINISHED = new Set(["Succeeded", "Failed"]);
 // Warnings older than this have usually resolved themselves (a pod that
 // couldn't schedule for a minute); the Cluster page keeps the full list.
 const WARNING_WINDOW_MS = 10 * 60_000;
@@ -23,7 +26,9 @@ export function clusterProblems(cluster: ClusterSnapshot | null, now = Date.now(
   if (readyNodes < totalNodes) {
     problems.push(plural(totalNodes - readyNodes, "node not ready", "nodes not ready"));
   }
-  const failing = (cluster.pods ?? []).filter((p) => FAILING_POD.test(p.status ?? "")).length;
+  const failing = (cluster.pods ?? []).filter(
+    (p) => !FINISHED.has(p.phase ?? "") && FAILING_POD.test(p.status ?? ""),
+  ).length;
   if (failing > 0) problems.push(plural(failing, "pod failing", "pods failing"));
   const broken = (cluster.repoPods ?? []).filter((p) => p.state === "error").length;
   if (broken > 0) {
