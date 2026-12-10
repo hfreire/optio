@@ -112,11 +112,11 @@ vi.mock("./container-service.js", () => ({
   }),
 }));
 
-vi.mock("node:child_process", () => ({
-  execFile: vi.fn(
-    (_cmd: string, _args: string[], cb: (err: null, stdout: string, stderr: string) => void) =>
-      cb(null, "", ""),
-  ),
+vi.mock("./k8s-objects.js", () => ({
+  createIfMissing: vi.fn(async () => true),
+  createOrPatch: vi.fn(async () => undefined),
+  deleteIfExists: vi.fn(async () => undefined),
+  listPvcNames: vi.fn(async () => []),
 }));
 
 vi.mock("drizzle-orm", () => ({
