@@ -20,10 +20,11 @@ vi.mock("@/components/update-banner", () => ({
 // Stub every dashboard sub-component to a simple placeholder.
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
-  ClusterSummary: () => null,
   PrReviewsPanel: () => null,
+  ClusterHealth: ({ cluster }: { cluster: { summary?: { totalNodes: number } } | null }) => (
+    <div data-testid="cluster-health">{cluster?.summary?.totalNodes}</div>
+  ),
   RecentActivity: () => <div data-testid="recent-activity" />,
-  PodsList: () => <div data-testid="pods-list" />,
   WelcomeHero: () => <div data-testid="welcome-hero" />,
   AgentComparison: () => null,
   RecentRuns: () => <div data-testid="recent-tasks" />,
@@ -43,13 +44,10 @@ vi.mock("@/components/dashboard", () => ({
 
 const makeDashboardData = (overrides: Record<string, unknown> = {}) => ({
   taskStats: { total: 10, running: 1, failed: 3, needsAttention: 0 },
-  recentTasks: [],
   repoCount: 2,
   cluster: { pods: [], events: [], repoPods: [] },
   loading: false,
   usage: null,
-  metricsAvailable: false,
-  metricsHistory: [],
   refresh: vi.fn(),
   refreshUsage: vi.fn(),
   ...overrides,
@@ -89,6 +87,18 @@ import { useWorkFeed } from "@/hooks/use-work-feed";
 describe("OverviewPage — failed-tasks banner removed", () => {
   afterEach(() => cleanup());
 
+  it("hands the cluster snapshot to the health line", () => {
+    vi.mocked(useDashboardData).mockReturnValue(
+      makeDashboardData({
+        cluster: { pods: [], events: [], repoPods: [], summary: { totalNodes: 3 } },
+      }) as any,
+    );
+
+    render(<OverviewPage />);
+
+    expect(screen.getByTestId("cluster-health")).toHaveTextContent("3");
+  });
+
   it("does not render the 'failed today' banner even when tasks have failures", () => {
     vi.mocked(useDashboardData).mockReturnValue(
       makeDashboardData({
@@ -114,16 +124,15 @@ describe("OverviewPage — failed-tasks banner removed", () => {
 describe("OverviewPage — section ordering", () => {
   afterEach(() => cleanup());
 
-  it("renders Recent Tasks before Pods before Recent Activity", () => {
+  it("renders Recent Tasks before Recent Activity", () => {
     render(<OverviewPage />);
 
     const recentTasks = screen.getByTestId("recent-tasks");
-    const podsList = screen.getByTestId("pods-list");
     const recentActivity = screen.getByTestId("recent-activity");
-    const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
 
-    expect(recentTasks.compareDocumentPosition(podsList) & FOLLOWING).toBeTruthy();
-    expect(podsList.compareDocumentPosition(recentActivity) & FOLLOWING).toBeTruthy();
+    expect(
+      recentTasks.compareDocumentPosition(recentActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 
