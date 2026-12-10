@@ -20,9 +20,8 @@ vi.mock("@/components/update-banner", () => ({
 // Stub every dashboard sub-component to a simple placeholder.
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
-  ClusterSummary: () => null,
+  ClusterHealth: () => null,
   RecentActivity: () => <div data-testid="recent-activity" />,
-  PodsList: () => <div data-testid="pods-list" />,
   WelcomeHero: () => <div data-testid="welcome-hero" />,
   AgentComparison: () => null,
   RecentRuns: () => <div data-testid="recent-tasks" />,
@@ -47,8 +46,6 @@ const makeDashboardData = (overrides: Record<string, unknown> = {}) => ({
   cluster: { pods: [], events: [], repoPods: [] },
   loading: false,
   usage: null,
-  metricsAvailable: false,
-  metricsHistory: [],
   refresh: vi.fn(),
   refreshUsage: vi.fn(),
   ...overrides,
@@ -113,16 +110,15 @@ describe("OverviewPage — failed-tasks banner removed", () => {
 describe("OverviewPage — section ordering", () => {
   afterEach(() => cleanup());
 
-  it("renders Recent Tasks before Pods before Recent Activity", () => {
+  it("renders Recent Tasks before Recent Activity", () => {
     render(<OverviewPage />);
 
     const recentTasks = screen.getByTestId("recent-tasks");
-    const podsList = screen.getByTestId("pods-list");
     const recentActivity = screen.getByTestId("recent-activity");
-    const FOLLOWING = Node.DOCUMENT_POSITION_FOLLOWING;
 
-    expect(recentTasks.compareDocumentPosition(podsList) & FOLLOWING).toBeTruthy();
-    expect(podsList.compareDocumentPosition(recentActivity) & FOLLOWING).toBeTruthy();
+    expect(
+      recentTasks.compareDocumentPosition(recentActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 

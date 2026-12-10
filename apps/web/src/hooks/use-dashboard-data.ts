@@ -8,25 +8,19 @@ import type {
   PersistentAgentStats,
   SessionStats,
   UsageData,
-  MetricsHistoryPoint,
 } from "@/components/dashboard/types.js";
-
-const MAX_HISTORY = 60; // 10 minutes at 10s intervals
 
 export function useDashboardData() {
   const [taskStats, setTaskStats] = useState<TaskStats | null>(null);
   const [standaloneStats, setStandaloneStats] = useState<StandaloneStats | null>(null);
   const [agentStats, setAgentStats] = useState<PersistentAgentStats | null>(null);
   const [sessionStats, setSessionStats] = useState<SessionStats | null>(null);
-  const [recentTasks, setRecentTasks] = useState<any[]>([]);
   const [repoCount, setRepoCount] = useState<number | null>(null);
   const [cluster, setCluster] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeSessions, setActiveSessions] = useState<any[]>([]);
   const [activeSessionCount, setActiveSessionCount] = useState(0);
   const [usage, setUsage] = useState<UsageData | null>(null);
-  const [metricsAvailable, setMetricsAvailable] = useState<boolean | null>(null);
-  const [metricsHistory, setMetricsHistory] = useState<MetricsHistoryPoint[]>([]);
   const [localTerminals, setLocalTerminals] = useState<any[]>([]);
   const [localHosts, setLocalHosts] = useState<any[]>([]);
   const [attentionTasks, setAttentionTasks] = useState<any[]>([]);
@@ -36,7 +30,6 @@ export function useDashboardData() {
   const refresh = useCallback(() => {
     Promise.all([
       api.getTaskStats(),
-      api.listTasks({ limit: 5 }),
       api.getClusterOverview().catch(() => null),
       api.listRepos().catch(() => ({ repos: [] })),
       api
@@ -54,7 +47,6 @@ export function useDashboardData() {
       .then(
         ([
           statsRes,
-          tasksRes,
           clusterRes,
           reposRes,
           sessionsRes,
@@ -78,34 +70,8 @@ export function useDashboardData() {
           setLocalTerminals(localTerminalsRes.terminals ?? []);
           setLocalHosts(localHostsRes.hosts ?? []);
           setAttentionTasks(attentionRes.tasks ?? []);
-          setRecentTasks(tasksRes.tasks);
           setRepoCount(reposRes.repos.length);
-          if (clusterRes) {
-            setCluster(clusterRes);
-            setMetricsAvailable(clusterRes.metricsAvailable ?? null);
-            const node = clusterRes.nodes?.[0];
-            if (node) {
-              const memPercent =
-                node.memoryUsedGi != null && node.memoryTotalGi
-                  ? Math.round(
-                      (parseFloat(node.memoryUsedGi) / parseFloat(node.memoryTotalGi)) * 100,
-                    )
-                  : null;
-              setMetricsHistory((prev) => {
-                const next = [
-                  ...prev,
-                  {
-                    time: Date.now(),
-                    cpuPercent: node.cpuPercent ?? null,
-                    memoryPercent: memPercent,
-                    pods: clusterRes.summary?.totalPods ?? 0,
-                    agents: clusterRes.summary?.agentPods ?? 0,
-                  },
-                ];
-                return next.slice(-MAX_HISTORY);
-              });
-            }
-          }
+          if (clusterRes) setCluster(clusterRes);
         },
       )
       .finally(() => setLoading(false));
@@ -176,15 +142,12 @@ export function useDashboardData() {
     standaloneStats,
     agentStats,
     sessionStats,
-    recentTasks,
     repoCount,
     cluster,
     loading,
     activeSessions,
     activeSessionCount,
     usage,
-    metricsAvailable,
-    metricsHistory,
     localTerminals,
     localHosts,
     attentionTasks,

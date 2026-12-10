@@ -23,6 +23,7 @@ import { EmptyState } from "@/components/empty-state";
 import { Panel, PanelEmpty } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
 import { StatTile } from "@/components/ui/stat-tile";
+import { MetricsServerHint } from "@/components/metrics-server-hint";
 
 const STATUS_COLORS: Record<string, string> = {
   Running: "text-primary",
@@ -193,6 +194,7 @@ export default function ClusterPage() {
                 </div>
               ))}
             </div>
+            {data.metricsAvailable === false && <MetricsServerHint />}
           </Panel>
         )}
 
