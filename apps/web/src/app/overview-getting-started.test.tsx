@@ -31,6 +31,7 @@ vi.mock("@/components/dashboard/getting-started", () => ({
 vi.mock("@/components/dashboard", () => ({
   UsagePanel: () => null,
   ClusterSummary: () => null,
+  PrReviewsPanel: () => null,
   RecentActivity: () => null,
   PodsList: () => null,
   // The hero renders the checklist it's handed in place of its steps.

@@ -1,13 +1,14 @@
 import { isWaitingOnYou } from "@/components/local/session-order";
 import { terminalWorkHref } from "@/lib/work-href";
 import Link from "next/link";
-import { AlertTriangle, GitPullRequest, Laptop, Zap } from "lucide-react";
+import { AlertTriangle, GitPullRequest, Laptop, MessageSquareCode, Zap } from "lucide-react";
+import { PrReviewState, type PrReviewDigestItem } from "@optio/shared";
 import { formatRelativeTime } from "@/lib/utils";
 import { attentionLabel, dirTail } from "@/components/local/terminal-card";
 
 export interface NeedsYouItem {
   key: string;
-  kind: "local" | "task";
+  kind: "local" | "task" | "review";
   href: string;
   title: string;
   /** Why it's waiting. */
@@ -18,8 +19,24 @@ export interface NeedsYouItem {
   since: string | null;
 }
 
+function reviewReason(r: PrReviewDigestItem): string {
+  if (r.state === PrReviewState.STALE) return "New commits since the draft";
+  if (r.state === PrReviewState.FAILED) {
+    return r.errorMessage ? `Review failed: ${r.errorMessage}` : "Review failed";
+  }
+  const parts = [r.verdict?.replace(/_/g, " "), r.commentCount > 0 && plural(r.commentCount)];
+  const detail = parts.filter(Boolean).join(", ");
+  return detail ? `Draft ready to submit: ${detail}` : "Draft ready to submit";
+}
+
+const plural = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
+
 /** Everything across concepts that is waiting on a human, oldest first. */
-export function collectNeedsYou(localTerminals: any[], attentionTasks: any[]): NeedsYouItem[] {
+export function collectNeedsYou(
+  localTerminals: any[],
+  attentionTasks: any[],
+  reviews: PrReviewDigestItem[] = [],
+): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
   for (const t of localTerminals) {
     if (!isWaitingOnYou(t)) continue;
@@ -44,6 +61,17 @@ export function collectNeedsYou(localTerminals: any[], attentionTasks: any[]): N
       since: task.updatedAt ?? null,
     });
   }
+  for (const r of reviews) {
+    items.push({
+      key: `review-${r.id}`,
+      kind: "review",
+      href: `/reviews/${r.id}`,
+      title: `${r.repo}#${r.prNumber}`,
+      reason: reviewReason(r),
+      where: null,
+      since: r.updatedAt,
+    });
+  }
   return items.sort((a, b) => {
     const at = a.since ? new Date(a.since).getTime() : 0;
     const bt = b.since ? new Date(b.since).getTime() : 0;
@@ -51,7 +79,7 @@ export function collectNeedsYou(localTerminals: any[], attentionTasks: any[]): N
   });
 }
 
-const KIND_ICON = { local: Laptop, task: GitPullRequest } as const;
+const KIND_ICON = { local: Laptop, task: GitPullRequest, review: MessageSquareCode } as const;
 
 /**
  * The overview's first section: one list of everything waiting on you,

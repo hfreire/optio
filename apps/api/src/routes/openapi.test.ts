@@ -250,6 +250,7 @@ const MIGRATED_ROUTES: MigratedRoute[] = [
   // pr-reviews.ts
   { method: "get", path: "/api/pull-requests" },
   { method: "post", path: "/api/pr-reviews" },
+  { method: "get", path: "/api/pr-reviews/digest" },
   { method: "get", path: "/api/pr-reviews/{id}" },
   { method: "patch", path: "/api/pr-reviews/{id}" },
   { method: "post", path: "/api/pr-reviews/{id}/submit" },
@@ -445,8 +446,8 @@ describe("OpenAPI spec — migrated routes are fully documented", () => {
     // pickable-secrets route, 4 model-provider routes and 2 work-defaults
     // routes → 178. Then the two task PR routes (attach / stop tracking) → 180.
     // Then the Work resource (list, create, get, save, delete, runs,
-    // triggers ×4) → 190.
-    expect(MIGRATED_ROUTES).toHaveLength(190);
+    // triggers ×4) → 190. Then the PR review digest → 191.
+    expect(MIGRATED_ROUTES).toHaveLength(191);
   });
 
   it("components.schemas contains the Task domain types", () => {

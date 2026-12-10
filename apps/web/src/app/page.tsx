@@ -18,6 +18,7 @@ import {
   LimitsPanel,
   collectProviderLimits,
   WorkBoard,
+  PrReviewsPanel,
 } from "@/components/dashboard";
 import { useWorkFeed } from "@/hooks/use-work-feed";
 import { countWork } from "@/lib/work-feed";
@@ -43,6 +44,7 @@ export default function OverviewPage() {
     localHosts = [],
     attentionTasks = [],
     recentRuns = [],
+    reviewDigest = null,
     refresh,
     refreshUsage,
   } = useDashboardData();
@@ -96,7 +98,7 @@ export default function OverviewPage() {
   }
 
   // ── What needs me? ─────────────────────────────────────────────────
-  const needsYou = collectNeedsYou(localTerminals, attentionTasks);
+  const needsYou = collectNeedsYou(localTerminals, attentionTasks, reviewDigest?.needsYou);
   // ── How far along am I on each agent subscription? ─────────────────
   const providerLimits = collectProviderLimits(usage, localHosts);
 
@@ -194,6 +196,7 @@ export default function OverviewPage() {
 
       <div className="[column-width:28rem] [column-gap:2rem] [&>*]:break-inside-avoid [&>*]:mb-8 [&>*:last-child]:mb-0">
         <RecentRuns runs={recentRuns.length > 0 ? recentRuns : []} />
+        <PrReviewsPanel digest={reviewDigest} />
         <PodsList
           pods={pods}
           events={events}
