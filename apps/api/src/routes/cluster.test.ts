@@ -212,6 +212,47 @@ describe("GET /api/cluster/overview", () => {
   });
 });
 
+describe("GET /api/cluster/overview events", () => {
+  let app: FastifyInstance;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    app = await buildTestApp();
+  });
+
+  it("dates an event by its latest occurrence when it carries no lastTimestamp", async () => {
+    mockListNode.mockResolvedValue({ items: [] });
+    mockListNamespacedPod.mockResolvedValue({ items: [] });
+    mockListNamespacedService.mockResolvedValue({ items: [] });
+    mockListClusterCustomObject.mockRejectedValue(new Error("Forbidden"));
+    mockListNamespacedCustomObject.mockResolvedValue({ items: [] });
+    mockListNamespacedEvent.mockResolvedValue({
+      items: [
+        {
+          type: "Warning",
+          reason: "BackOff",
+          metadata: { creationTimestamp: "2026-12-10T10:00:00Z" },
+          eventTime: "2026-12-10T10:00:00Z",
+          series: { count: 40, lastObservedTime: "2026-12-10T11:58:00Z" },
+        },
+        {
+          type: "Warning",
+          reason: "FailedMount",
+          metadata: { creationTimestamp: "2026-12-10T09:00:00Z" },
+          eventTime: "2026-12-10T11:30:00Z",
+        },
+      ],
+    });
+
+    const res = await app.inject({ method: "GET", url: "/api/cluster/overview" });
+
+    expect(res.json().events.map((e: { lastTimestamp: string }) => e.lastTimestamp)).toEqual([
+      "2026-12-10T11:58:00Z",
+      "2026-12-10T11:30:00Z",
+    ]);
+  });
+});
+
 describe("GET /api/cluster/pods", () => {
   let app: FastifyInstance;
 

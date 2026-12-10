@@ -1,6 +1,6 @@
 import { isOfflineUi } from "@/lib/offline-ui";
 
-/** Why CPU and memory read N/A: the cluster has no metrics-server. */
+/** Why node CPU and memory usage is missing: the cluster has no metrics-server. */
 export function MetricsServerHint() {
   return (
     <div className="text-xs text-text-muted/50 text-center py-3">

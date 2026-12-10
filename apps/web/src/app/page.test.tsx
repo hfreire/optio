@@ -43,7 +43,6 @@ vi.mock("@/components/dashboard", () => ({
 
 const makeDashboardData = (overrides: Record<string, unknown> = {}) => ({
   taskStats: { total: 10, running: 1, failed: 3, needsAttention: 0 },
-  recentTasks: [],
   repoCount: 2,
   cluster: { pods: [], events: [], repoPods: [] },
   loading: false,

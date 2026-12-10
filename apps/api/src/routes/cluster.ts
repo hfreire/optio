@@ -1,7 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { KubeConfig, CoreV1Api, AppsV1Api, CustomObjectsApi } from "@kubernetes/client-node";
+import {
+  KubeConfig,
+  CoreV1Api,
+  AppsV1Api,
+  CustomObjectsApi,
+  type CoreV1Event,
+} from "@kubernetes/client-node";
 import { db } from "../db/client.js";
 import { tasks, podHealthEvents, repos } from "../db/schema.js";
 import { getRepoPodView, listRepoPodViews } from "../services/repo-pool-service.js";
@@ -37,6 +43,14 @@ const ClusterPodsResponseSchema = z.object({ pods: z.array(z.unknown()) });
 const ClusterPodResponseSchema = z.object({ pod: z.unknown() });
 const HealthEventsResponseSchema = z.object({ events: z.array(z.unknown()) });
 const OkResponseSchema = z.object({ ok: z.boolean() });
+
+// Events written through events.k8s.io/v1 leave lastTimestamp unset and
+// count repeats in `series`; creationTimestamp is only the first occurrence.
+function latestOccurrence(e: CoreV1Event) {
+  return (
+    e.lastTimestamp ?? e.series?.lastObservedTime ?? e.eventTime ?? e.metadata?.creationTimestamp
+  );
+}
 const VersionInfoResponseSchema = z.unknown();
 const UpdateResponseSchema = z.object({
   ok: z.boolean(),
@@ -265,9 +279,9 @@ export async function clusterRoutes(rawApp: FastifyInstance) {
 
         const events = (eventList.items ?? [])
           .sort((a, b) => {
-            const aTime = a.lastTimestamp ?? a.metadata?.creationTimestamp ?? "";
-            const bTime = b.lastTimestamp ?? b.metadata?.creationTimestamp ?? "";
-            return String(bTime).localeCompare(String(aTime));
+            return String(latestOccurrence(b) ?? "").localeCompare(
+              String(latestOccurrence(a) ?? ""),
+            );
           })
           .slice(0, 20)
           .map((e) => ({
@@ -276,7 +290,7 @@ export async function clusterRoutes(rawApp: FastifyInstance) {
             message: e.message,
             involvedObject: e.involvedObject?.name,
             count: e.count,
-            lastTimestamp: e.lastTimestamp ?? e.metadata?.creationTimestamp,
+            lastTimestamp: latestOccurrence(e),
           }));
 
         // Get Optio-specific data (scoped to workspace if available)

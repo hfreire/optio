@@ -49,7 +49,6 @@ vi.mock("@/components/dashboard", () => ({
 vi.mock("@/hooks/use-dashboard-data", () => ({
   useDashboardData: () => ({
     taskStats: { total: mocks.total, running: 0, failed: 0, needsAttention: 0 },
-    recentTasks: [],
     repoCount: 1,
     cluster: { pods: [], events: [], repoPods: [] },
     loading: false,
