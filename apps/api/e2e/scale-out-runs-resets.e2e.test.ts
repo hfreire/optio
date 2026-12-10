@@ -68,6 +68,8 @@ describe("resets, review runs, edits and settling", () => {
 
   let prNumber = 100;
   /** A review of a PR on REPO_A with one run queued for the review worker. */
+  const reviewDraft = `[[mock:mark:1:${JSON.stringify({ verdict: "comment", summary: "Fine." })}]]`;
+
   async function createReviewRun(directives: string) {
     const [repo] = await sql<Array<{ workspace_id: string | null }>>`
       SELECT workspace_id FROM repos WHERE repo_url = ${REPO_A}`;
@@ -78,7 +80,7 @@ describe("resets, review runs, edits and settling", () => {
       RETURNING id`;
     const [run] = await sql<Array<{ id: string }>>`
       INSERT INTO pr_review_runs (pr_review_id, kind, state, prompt, metadata)
-      VALUES (${review.id}, 'initial', 'queued', ${`Review the PR ${directives}`}, '{}'::jsonb)
+      VALUES (${review.id}, 'initial', 'queued', ${`Review the PR ${directives} ${reviewDraft}`}, '{}'::jsonb)
       RETURNING id`;
     await reviewQueue.add("process-pr-review-run", { runId: run.id }, { jobId: run.id });
     return { reviewId: review.id, runId: run.id };

@@ -178,6 +178,10 @@ export interface PrReviewRunSpec {
   autoSubmitOnReady: boolean;
   /** Cap on auto-rereviews before we leave in stale. */
   maxAutoRereviews: number;
+  /** The repo's review filters admit this PR; false while the PR can't be read. */
+  autoReviewAllowed: boolean;
+  /** Automatic reviews wait until the PR's checks finish. */
+  waitForCi: boolean;
 }
 
 export interface PrReviewRunStatus {
@@ -191,7 +195,7 @@ export interface PrReviewRunStatus {
   /** Latest active/completed run's kind, for decision context. */
   latestRunKind: PrReviewRunKind | null;
   latestRunState: PrReviewRunState | null;
-  /** Count of auto_rereview_* events since the last manual action. */
+  /** Count of automatic re-reviews since the last manual action. */
   recentAutoRereviewCount: number;
   reconcileBackoffUntil: Date | null;
   reconcileAttempts: number;
