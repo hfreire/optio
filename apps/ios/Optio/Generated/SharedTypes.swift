@@ -8251,6 +8251,114 @@ public struct PrReviewThreadActionResult: Codable, Hashable, Sendable {
     }
 }
 
+/// One review as the Overview lists it.
+public struct PrReviewDigestItem: Codable, Hashable, Sendable {
+    public let id: String
+    public let prUrl: String
+    public let prNumber: Double
+    /// `owner/name`
+    public let repo: String
+    public let state: PrReviewState
+    public let verdict: String?
+    public let origin: String
+    public let autoSubmitted: Bool
+    public let commentCount: Double
+    public let errorMessage: String?
+    public let updatedAt: String
+    public let submittedAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id = "id"
+        case prUrl = "prUrl"
+        case prNumber = "prNumber"
+        case repo = "repo"
+        case state = "state"
+        case verdict = "verdict"
+        case origin = "origin"
+        case autoSubmitted = "autoSubmitted"
+        case commentCount = "commentCount"
+        case errorMessage = "errorMessage"
+        case updatedAt = "updatedAt"
+        case submittedAt = "submittedAt"
+    }
+
+    public init(
+        id: String,
+        prUrl: String,
+        prNumber: Double,
+        repo: String,
+        state: PrReviewState,
+        verdict: String? = nil,
+        origin: String,
+        autoSubmitted: Bool,
+        commentCount: Double,
+        errorMessage: String? = nil,
+        updatedAt: String,
+        submittedAt: String? = nil
+    ) {
+        self.id = id
+        self.prUrl = prUrl
+        self.prNumber = prNumber
+        self.repo = repo
+        self.state = state
+        self.verdict = verdict
+        self.origin = origin
+        self.autoSubmitted = autoSubmitted
+        self.commentCount = commentCount
+        self.errorMessage = errorMessage
+        self.updatedAt = updatedAt
+        self.submittedAt = submittedAt
+    }
+}
+
+/// The workspace's reviews at a glance, for the Overview.
+public struct PrReviewDigest: Codable, Hashable, Sendable {
+    public struct Week: Codable, Hashable, Sendable {
+        public let posted: Double
+        public let autoPosted: Double
+        public let medianRunMinutes: Double?
+
+        private enum CodingKeys: String, CodingKey {
+            case posted = "posted"
+            case autoPosted = "autoPosted"
+            case medianRunMinutes = "medianRunMinutes"
+        }
+
+        public init(posted: Double, autoPosted: Double, medianRunMinutes: Double? = nil) {
+            self.posted = posted
+            self.autoPosted = autoPosted
+            self.medianRunMinutes = medianRunMinutes
+        }
+    }
+
+    /// Drafts waiting to be submitted, stale drafts and failed reviews, oldest first.
+    public let needsYou: [PrReviewDigestItem]
+    /// Queued, waiting for CI or reviewing, newest first.
+    public let inFlight: [PrReviewDigestItem]
+    /// Posted in the last day, newest first.
+    public let recent: [PrReviewDigestItem]
+    public let week: Week
+
+    private enum CodingKeys: String, CodingKey {
+        case needsYou = "needsYou"
+        case inFlight = "inFlight"
+        case recent = "recent"
+        case week = "week"
+    }
+
+    public init(
+        needsYou: [PrReviewDigestItem],
+        inFlight: [PrReviewDigestItem],
+        recent: [PrReviewDigestItem],
+        week: Week
+    ) {
+        self.needsYou = needsYou
+        self.inFlight = inFlight
+        self.recent = recent
+        self.week = week
+    }
+}
+
 // MARK: - push.ts
 
 /// Which push service a device registered with.

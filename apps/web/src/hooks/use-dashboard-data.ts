@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import type { PrReviewDigest } from "@optio/shared";
 import { api } from "@/lib/api-client";
 import type {
   TaskStats,
@@ -32,6 +33,7 @@ export function useDashboardData() {
   const [attentionTasks, setAttentionTasks] = useState<any[]>([]);
   const [recentRuns, setRecentRuns] = useState<any[]>([]);
   const [persistentAgents, setPersistentAgents] = useState<any[]>([]);
+  const [reviewDigest, setReviewDigest] = useState<PrReviewDigest | null>(null);
 
   const refresh = useCallback(() => {
     Promise.all([
@@ -50,6 +52,7 @@ export function useDashboardData() {
       api.listTasks({ state: "needs_attention", limit: 6 }).catch(() => ({ tasks: [] })),
       api.listRecentRuns(12).catch(() => ({ runs: [] })),
       api.listPersistentAgents().catch(() => ({ agents: [] })),
+      api.getPrReviewDigest().catch(() => null),
     ])
       .then(
         ([
@@ -66,7 +69,9 @@ export function useDashboardData() {
           attentionRes,
           recentRunsRes,
           agentsRes,
+          reviewDigestRes,
         ]) => {
+          setReviewDigest(reviewDigestRes?.digest ?? null);
           setRecentRuns(recentRunsRes.runs ?? []);
           setPersistentAgents(agentsRes.agents ?? []);
           setActiveSessions(sessionsRes.sessions);
@@ -189,6 +194,7 @@ export function useDashboardData() {
     localHosts,
     attentionTasks,
     recentRuns,
+    reviewDigest,
     persistentAgents,
     refresh,
     refreshUsage,

@@ -34,6 +34,10 @@ vi.mock("../services/pr-review-service.js", () => ({
   mergePr: (...args: unknown[]) => mockMergePr(...args),
   getPrStatus: (...args: unknown[]) => mockGetPrStatus(...args),
 }));
+const mockGetPrReviewDigest = vi.fn();
+vi.mock("../services/pr-review-digest.js", () => ({
+  getPrReviewDigest: (...args: unknown[]) => mockGetPrReviewDigest(...args),
+}));
 const mockGetRepoByUrl = vi.fn();
 vi.mock("../services/repo-service.js", () => ({
   getRepoByUrl: (...args: unknown[]) => mockGetRepoByUrl(...args),
@@ -248,5 +252,40 @@ describe("PR review routes stay inside the caller's workspace", () => {
         launchReason: "requested",
       }),
     );
+  });
+});
+
+describe("GET /api/pr-reviews/digest", () => {
+  it("returns the caller's workspace's digest", async () => {
+    const app = await buildRouteTestApp(prReviewRoutes);
+    const digest = {
+      needsYou: [
+        {
+          id: "rev-1",
+          prUrl: "https://github.com/o/r/pull/1",
+          prNumber: 1,
+          repo: "o/r",
+          state: "ready",
+          verdict: "comment",
+          origin: "manual",
+          autoSubmitted: false,
+          commentCount: 3,
+          errorMessage: null,
+          updatedAt: "2026-12-10T10:00:00.000Z",
+          submittedAt: null,
+        },
+      ],
+      inFlight: [],
+      recent: [],
+      week: { posted: 4, autoPosted: 1, medianRunMinutes: 9 },
+    };
+    mockGetPrReviewDigest.mockResolvedValue(digest);
+
+    const res = await app.inject({ method: "GET", url: "/api/pr-reviews/digest" });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ digest });
+    expect(mockGetPrReviewDigest).toHaveBeenCalledWith("ws-1");
+    expect(mockGetPrReview).not.toHaveBeenCalled();
   });
 });

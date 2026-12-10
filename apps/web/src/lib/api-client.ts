@@ -47,7 +47,7 @@ import type {
 } from "@optio/shared";
 import type { ConfigApplyResult, ConfigStatus, ExportedManifest } from "@optio/shared";
 import type { PrReviewThreadAction, PrReviewThreadActionResult } from "@optio/shared";
-import type { PrAgentAction, PrInboxResponse } from "@optio/shared";
+import type { PrAgentAction, PrInboxResponse, PrReviewDigest } from "@optio/shared";
 import { signInPath } from "./sign-in-path";
 
 /** Read the current workspace ID from localStorage (set by workspace switcher). */
@@ -1689,6 +1689,8 @@ export const api = {
       repos: Array<{ repoUrl: string; fullName: string }>;
     }>(`/api/pr-review-runs?${qs}`);
   },
+
+  getPrReviewDigest: () => request<{ digest: PrReviewDigest }>("/api/pr-reviews/digest"),
 
   listPrReviewRuns: (id: string) => request<{ runs: any[] }>(`/api/pr-reviews/${id}/runs`),
 

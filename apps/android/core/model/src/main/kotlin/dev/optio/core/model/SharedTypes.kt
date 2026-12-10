@@ -3834,6 +3834,43 @@ data class PrReviewThreadActionResult(
     }
 }
 
+/** One review as the Overview lists it. */
+@Serializable
+data class PrReviewDigestItem(
+    val id: String,
+    val prUrl: String,
+    val prNumber: Double,
+    /** `owner/name` */
+    val repo: String,
+    val state: PrReviewState,
+    val verdict: String? = null,
+    val origin: String,
+    val autoSubmitted: Boolean,
+    val commentCount: Double,
+    val errorMessage: String? = null,
+    val updatedAt: String,
+    val submittedAt: String? = null,
+)
+
+/** The workspace's reviews at a glance, for the Overview. */
+@Serializable
+data class PrReviewDigest(
+    /** Drafts waiting to be submitted, stale drafts and failed reviews, oldest first. */
+    val needsYou: List<PrReviewDigestItem>,
+    /** Queued, waiting for CI or reviewing, newest first. */
+    val inFlight: List<PrReviewDigestItem>,
+    /** Posted in the last day, newest first. */
+    val recent: List<PrReviewDigestItem>,
+    val week: Week,
+) {
+    @Serializable
+    data class Week(
+        val posted: Double,
+        val autoPosted: Double,
+        val medianRunMinutes: Double? = null,
+    )
+}
+
 // endregion
 
 // region push.ts

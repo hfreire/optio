@@ -173,3 +173,31 @@ export const NON_TERMINAL_PR_REVIEW_STATES: PrReviewState[] = [
   PrReviewState.SUBMITTED, // submitted isn't fully terminal — PR may advance
   PrReviewState.FAILED, // failed can be retried
 ];
+
+/** One review as the Overview lists it. */
+export interface PrReviewDigestItem {
+  id: string;
+  prUrl: string;
+  prNumber: number;
+  /** `owner/name` */
+  repo: string;
+  state: PrReviewState;
+  verdict: string | null;
+  origin: string;
+  autoSubmitted: boolean;
+  commentCount: number;
+  errorMessage: string | null;
+  updatedAt: string;
+  submittedAt: string | null;
+}
+
+/** The workspace's reviews at a glance, for the Overview. */
+export interface PrReviewDigest {
+  /** Drafts waiting to be submitted, stale drafts and failed reviews, oldest first. */
+  needsYou: PrReviewDigestItem[];
+  /** Queued, waiting for CI or reviewing, newest first. */
+  inFlight: PrReviewDigestItem[];
+  /** Posted in the last day, newest first. */
+  recent: PrReviewDigestItem[];
+  week: { posted: number; autoPosted: number; medianRunMinutes: number | null };
+}

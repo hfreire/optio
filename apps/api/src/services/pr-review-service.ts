@@ -397,7 +397,7 @@ export function preferredReview<T extends Pick<PrReview, "state" | "updatedAt">>
  * and spawn a rereview run rather than duplicating.
  */
 /** The states a review is "in flight" in: at most one of these per PR URL (`pr_reviews_active_pr_url_key`). */
-const ACTIVE_PR_REVIEW_STATES: readonly PrReviewState[] = [
+export const ACTIVE_PR_REVIEW_STATES: readonly PrReviewState[] = [
   PrReviewState.QUEUED,
   PrReviewState.WAITING_CI,
   PrReviewState.REVIEWING,
